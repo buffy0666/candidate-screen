@@ -1,4 +1,4 @@
-import { eq, desc } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db/client";
@@ -17,10 +17,13 @@ const LABEL_CLASS: Record<string, string> = {
 
 export default async function AssessmentsForJob({
   params,
+  searchParams,
 }: {
   params: Promise<{ jobId: string }>;
+  searchParams: Promise<{ importId?: string }>;
 }) {
   const { jobId } = await params;
+  const { importId } = await searchParams;
   const { orgId } = await requireOrgAndUser();
 
   const [jd] = await db
@@ -30,6 +33,13 @@ export default async function AssessmentsForJob({
     .limit(1);
   if (!jd || jd.orgId !== orgId) notFound();
 
+  const whereClause = importId
+    ? and(
+        eq(assessments.jobDescriptionId, jobId),
+        eq(candidates.sourceImportId, importId),
+      )
+    : eq(assessments.jobDescriptionId, jobId);
+
   const rows = await db
     .select({
       a: assessments,
@@ -37,7 +47,7 @@ export default async function AssessmentsForJob({
     })
     .from(assessments)
     .innerJoin(candidates, eq(assessments.candidateId, candidates.id))
-    .where(eq(assessments.jobDescriptionId, jobId))
+    .where(whereClause)
     .orderBy(desc(assessments.score));
 
   return (
@@ -47,7 +57,21 @@ export default async function AssessmentsForJob({
         <Link href={`/jobs/${jd.id}`} className="text-sm text-blue-700">
           ← {jd.title}
         </Link>
-        <h1 className="mt-2 text-2xl font-semibold">Ranked candidates</h1>
+        <h1 className="mt-2 text-2xl font-semibold">
+          {importId ? "Ranked candidates from this import" : "Ranked candidates"}
+        </h1>
+        <p className="mt-1 text-sm text-slate-600">
+          {importId
+            ? "These results only show the candidates from the import batch you just assessed."
+            : "These results show all candidates assessed against this job description."}
+        </p>
+        {importId && (
+          <div className="mt-3">
+            <Link href={`/assessments/${jd.id}`} className="text-sm text-blue-700 underline">
+              See all candidates assessed for this JD
+            </Link>
+          </div>
+        )}
         <div className="mt-6 space-y-3">
           {rows.map(({ a, candidate }) => (
             <div key={a.id} className="rounded-lg border bg-white p-4">
@@ -79,13 +103,17 @@ export default async function AssessmentsForJob({
                 <div>
                   <div className="font-medium text-slate-700">Strengths</div>
                   <ul className="mt-1 list-disc pl-5 text-slate-600">
-                    {(a.strengths ?? []).map((s, i) => <li key={i}>{s}</li>)}
+                    {(a.strengths ?? []).map((s, i) => (
+                      <li key={i}>{s}</li>
+                    ))}
                   </ul>
                 </div>
                 <div>
                   <div className="font-medium text-slate-700">Gaps</div>
                   <ul className="mt-1 list-disc pl-5 text-slate-600">
-                    {(a.gaps ?? []).map((s, i) => <li key={i}>{s}</li>)}
+                    {(a.gaps ?? []).map((s, i) => (
+                      <li key={i}>{s}</li>
+                    ))}
                   </ul>
                 </div>
               </div>

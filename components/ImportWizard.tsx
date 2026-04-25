@@ -245,10 +245,10 @@ export function ImportWizard({ jobs }: { jobs: JobOption[] }) {
               </p>
               <div className="mt-4 flex flex-wrap gap-3">
                 <Link
-                  href={`/assessments/${selectedJob.id}`}
+                  href={`/assessments/${selectedJob.id}?importId=${result.importId}`}
                   className="rounded bg-slate-900 px-4 py-2 text-sm text-white"
                 >
-                  View this assessment
+                  View this import’s assessment
                 </Link>
                 <Link
                   href="/assessments"
