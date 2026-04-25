@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-export function JobForm() {
+export function JobForm({ accountId }: { accountId: string }) {
   const router = useRouter();
   const [title, setTitle] = useState("");
   const [company, setCompany] = useState("");
@@ -15,7 +15,7 @@ export function JobForm() {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const res = await fetch("/api/jobs", {
+    const res = await fetch(`/api/accounts/${accountId}/jds`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title, company: company || null, rawText: text }),
@@ -26,7 +26,7 @@ export function JobForm() {
       return;
     }
     const data = await res.json();
-    router.push(`/jobs/${data.id}`);
+    router.push(`/accounts/${accountId}/jds/${data.id}`);
   }
 
   return (

@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { commitImport } from "@/lib/import/commit";
 import { CANONICAL_FIELDS } from "@/lib/import/columnMap";
-import { requireOrgAndUser } from "@/lib/org";
+import { requireSession, requireAccountAccess } from "@/lib/auth/context";
 
 export const runtime = "nodejs";
 
@@ -12,13 +12,24 @@ const BodySchema = z.object({
   rows: z.array(z.record(z.string())),
 });
 
-export async function POST(req: NextRequest) {
-  const { orgId, userId } = await requireOrgAndUser();
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ accountId: string }> },
+) {
+  const { accountId } = await params;
+  const session = await requireSession();
+  try {
+    await requireAccountAccess(session, accountId);
+  } catch {
+    return new NextResponse("not found", { status: 404 });
+  }
+
   const body = BodySchema.parse(await req.json());
 
   const result = await commitImport({
-    orgId,
-    uploadedBy: userId,
+    orgId: session.orgId,
+    accountId,
+    uploadedBy: session.userId,
     filename: body.filename,
     columnMap: body.columnMap,
     rows: body.rows,

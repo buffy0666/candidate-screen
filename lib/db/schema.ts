@@ -9,7 +9,65 @@ import {
   unique,
   index,
   pgEnum,
+  primaryKey,
 } from "drizzle-orm/pg-core";
+
+// ---------- enums ----------
+
+export const userRoleEnum = pgEnum("user_role", [
+  "admin",
+  "manager",
+  "recruiter",
+]);
+
+export const accountRoleEnum = pgEnum("account_role", [
+  "manager",
+  "recruiter",
+]);
+
+export const candidateStatusEnum = pgEnum("candidate_status", [
+  "new",
+  "sourced",
+  "screening",
+  "submitted",
+  "placed",
+  "rejected",
+  "archived",
+]);
+
+export const outreachStateEnum = pgEnum("outreach_state", [
+  "none",
+  "contacted",
+  "replied",
+  "interested",
+  "not_interested",
+]);
+
+export const submissionStateEnum = pgEnum("submission_state", [
+  "none",
+  "submitted",
+  "shortlisted",
+  "hired",
+  "declined",
+]);
+
+export const identifierKindEnum = pgEnum("identifier_kind", [
+  "linkedin",
+  "email",
+  "phone",
+]);
+
+export const matchStrengthEnum = pgEnum("match_strength", [
+  "strong",
+  "created",
+  "weak_review",
+]);
+
+export const mergeStatusEnum = pgEnum("merge_status", [
+  "open",
+  "merged",
+  "dismissed",
+]);
 
 export const scoreLabelEnum = pgEnum("score_label", [
   "great",
@@ -46,11 +104,15 @@ export const jobStatusEnum = pgEnum("job_status", [
 
 export const jdSourceEnum = pgEnum("jd_source", ["pasted", "uploaded"]);
 
+// ---------- helpers ----------
+
 const id = () => uuid("id").primaryKey().defaultRandom();
 const createdAt = () =>
   timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
   timestamp("updated_at", { withTimezone: true }).notNull().defaultNow();
+
+// ---------- workspace ----------
 
 export const organizations = pgTable("organizations", {
   id: id(),
@@ -65,31 +127,52 @@ export const users = pgTable("users", {
     .notNull()
     .references(() => organizations.id, { onDelete: "cascade" }),
   email: text("email").notNull().unique(),
-  role: text("role").notNull().default("recruiter"),
+  role: userRoleEnum("role").notNull().default("recruiter"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
 
-export const imports = pgTable("imports", {
-  id: id(),
-  orgId: uuid("org_id")
-    .notNull()
-    .references(() => organizations.id, { onDelete: "cascade" }),
-  uploadedBy: uuid("uploaded_by").references(() => users.id),
-  filename: text("filename").notNull(),
-  rowCount: integer("row_count").notNull().default(0),
-  status: text("status").notNull().default("pending"),
-  columnMap: jsonb("column_map").$type<Record<string, string>>(),
-  errorLog: jsonb("error_log").$type<ImportRowError[]>(),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
+// ---------- accounts (client companies) ----------
 
-export type ImportRowError = {
-  row: number;
-  field?: string;
-  message: string;
-};
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: id(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    domain: text("domain"),
+    notes: text("notes"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => ({
+    orgSlug: unique("accounts_org_slug").on(t.orgId, t.slug),
+    orgIdx: index("accounts_org_idx").on(t.orgId),
+  }),
+);
+
+export const accountAssignments = pgTable(
+  "account_assignments",
+  {
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: accountRoleEnum("role").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.accountId, t.userId] }),
+    byUser: index("account_assignments_user_idx").on(t.userId),
+  }),
+);
+
+// ---------- canonical candidates ----------
 
 export const candidates = pgTable(
   "candidates",
@@ -110,9 +193,6 @@ export const candidates = pgTable(
     desiredSalary: numeric("desired_salary", { precision: 12, scale: 2 }),
     notes: text("notes"),
     resumeUrl: text("resume_url"),
-    sourceImportId: uuid("source_import_id").references(() => imports.id, {
-      onDelete: "set null",
-    }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -121,6 +201,176 @@ export const candidates = pgTable(
     orgNameIdx: index("candidates_org_name_idx").on(t.orgId, t.fullName),
   }),
 );
+
+export const candidateIdentifiers = pgTable(
+  "candidate_identifiers",
+  {
+    id: id(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    kind: identifierKindEnum("kind").notNull(),
+    value: text("value").notNull(),
+    normalizedValue: text("normalized_value").notNull(),
+    source: text("source").notNull().default("import"),
+    createdAt: createdAt(),
+  },
+  (t) => ({
+    uniqueIdent: unique("candidate_identifiers_unique").on(
+      t.orgId,
+      t.kind,
+      t.normalizedValue,
+    ),
+    byCandidate: index("candidate_identifiers_candidate_idx").on(
+      t.candidateId,
+    ),
+  }),
+);
+
+// ---------- account-specific candidate context ----------
+
+export const accountCandidates = pgTable(
+  "account_candidates",
+  {
+    id: id(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    primaryRecruiterId: uuid("primary_recruiter_id").references(
+      () => users.id,
+      { onDelete: "set null" },
+    ),
+    status: candidateStatusEnum("status").notNull().default("new"),
+    outreachState: outreachStateEnum("outreach_state")
+      .notNull()
+      .default("none"),
+    submissionState: submissionStateEnum("submission_state")
+      .notNull()
+      .default("none"),
+    notes: text("notes"),
+    fitSummary: text("fit_summary"),
+    sourceUrl: text("source_url"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => ({
+    uniquePerAccount: unique("account_candidates_unique").on(
+      t.accountId,
+      t.candidateId,
+    ),
+    byAccount: index("account_candidates_account_idx").on(t.accountId),
+    byRecruiter: index("account_candidates_recruiter_idx").on(
+      t.accountId,
+      t.primaryRecruiterId,
+    ),
+  }),
+);
+
+export const accountCandidateCollaborators = pgTable(
+  "account_candidate_collaborators",
+  {
+    accountCandidateId: uuid("account_candidate_id")
+      .notNull()
+      .references(() => accountCandidates.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.accountCandidateId, t.userId] }),
+    byUser: index("acc_cand_collab_user_idx").on(t.userId),
+  }),
+);
+
+// ---------- imports ----------
+
+export const importBatches = pgTable(
+  "import_batches",
+  {
+    id: id(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    uploadedBy: uuid("uploaded_by").references(() => users.id),
+    filename: text("filename").notNull(),
+    rowCount: integer("row_count").notNull().default(0),
+    status: text("status").notNull().default("pending"),
+    columnMap: jsonb("column_map").$type<Record<string, string>>(),
+    errorLog: jsonb("error_log").$type<ImportRowError[]>(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => ({
+    byAccount: index("import_batches_account_idx").on(t.accountId),
+  }),
+);
+
+export type ImportRowError = {
+  row: number;
+  field?: string;
+  message: string;
+};
+
+export const importBatchCandidates = pgTable(
+  "import_batch_candidates",
+  {
+    id: id(),
+    importBatchId: uuid("import_batch_id")
+      .notNull()
+      .references(() => importBatches.id, { onDelete: "cascade" }),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    accountCandidateId: uuid("account_candidate_id")
+      .notNull()
+      .references(() => accountCandidates.id, { onDelete: "cascade" }),
+    snapshot: jsonb("snapshot").$type<Record<string, unknown>>(),
+    matchStrength: matchStrengthEnum("match_strength").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => ({
+    byBatch: index("ibc_batch_idx").on(t.importBatchId),
+    byCandidate: index("ibc_candidate_idx").on(t.candidateId),
+  }),
+);
+
+// ---------- merge suggestions ----------
+
+export const candidateMergeSuggestions = pgTable(
+  "candidate_merge_suggestions",
+  {
+    id: id(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    candidateAId: uuid("candidate_a_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    candidateBId: uuid("candidate_b_id")
+      .notNull()
+      .references(() => candidates.id, { onDelete: "cascade" }),
+    reason: text("reason").notNull(),
+    score: numeric("score", { precision: 4, scale: 2 }),
+    status: mergeStatusEnum("status").notNull().default("open"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => ({
+    byOrg: index("merge_suggestions_org_idx").on(t.orgId, t.status),
+  }),
+);
+
+// ---------- resumes ----------
 
 export const resumes = pgTable(
   "resumes",
@@ -151,20 +401,31 @@ export const resumes = pgTable(
   }),
 );
 
-export const jobDescriptions = pgTable("job_descriptions", {
-  id: id(),
-  orgId: uuid("org_id")
-    .notNull()
-    .references(() => organizations.id, { onDelete: "cascade" }),
-  title: text("title").notNull(),
-  company: text("company"),
-  rawText: text("raw_text").notNull(),
-  source: jdSourceEnum("source").notNull().default("pasted"),
-  parsed: jsonb("parsed").$type<ParsedJD>(),
-  createdBy: uuid("created_by").references(() => users.id),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
+// ---------- job descriptions ----------
+
+export const jobDescriptions = pgTable(
+  "job_descriptions",
+  {
+    id: id(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    company: text("company"),
+    rawText: text("raw_text").notNull(),
+    source: jdSourceEnum("source").notNull().default("pasted"),
+    parsed: jsonb("parsed").$type<ParsedJD>(),
+    createdBy: uuid("created_by").references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => ({
+    byAccount: index("jds_account_idx").on(t.accountId),
+  }),
+);
 
 export type ParsedJD = {
   requiredSkills: string[];
@@ -179,6 +440,8 @@ export type ParsedJD = {
   domains: string[];
 };
 
+// ---------- assessments ----------
+
 export const assessments = pgTable(
   "assessments",
   {
@@ -186,12 +449,18 @@ export const assessments = pgTable(
     orgId: uuid("org_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
     candidateId: uuid("candidate_id")
       .notNull()
       .references(() => candidates.id, { onDelete: "cascade" }),
     jobDescriptionId: uuid("job_description_id")
       .notNull()
       .references(() => jobDescriptions.id, { onDelete: "cascade" }),
+    importBatchId: uuid("import_batch_id").references(() => importBatches.id, {
+      onDelete: "set null",
+    }),
     provider: text("provider").notNull(),
     model: text("model").notNull(),
     promptVersion: text("prompt_version").notNull(),
@@ -221,6 +490,7 @@ export const assessments = pgTable(
       t.jobDescriptionId,
       t.score,
     ),
+    byBatch: index("assessments_batch_idx").on(t.importBatchId),
   }),
 );
 
@@ -241,11 +511,16 @@ export type FactorResult = {
   applicable: boolean;
 };
 
+// ---------- outreach (deferred Phase 2 module — schema only) ----------
+
 export const outreachDrafts = pgTable("outreach_drafts", {
   id: id(),
   orgId: uuid("org_id")
     .notNull()
     .references(() => organizations.id, { onDelete: "cascade" }),
+  accountId: uuid("account_id")
+    .notNull()
+    .references(() => accounts.id, { onDelete: "cascade" }),
   candidateId: uuid("candidate_id")
     .notNull()
     .references(() => candidates.id, { onDelete: "cascade" }),
@@ -266,6 +541,8 @@ export const outreachDrafts = pgTable("outreach_drafts", {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
+
+// ---------- background jobs queue ----------
 
 export const jobs = pgTable(
   "jobs",
@@ -289,15 +566,3 @@ export const jobs = pgTable(
     pickup: index("jobs_pickup_idx").on(t.status, t.runAfter),
   }),
 );
-
-export type DbSchema = {
-  organizations: typeof organizations;
-  users: typeof users;
-  imports: typeof imports;
-  candidates: typeof candidates;
-  resumes: typeof resumes;
-  jobDescriptions: typeof jobDescriptions;
-  assessments: typeof assessments;
-  outreachDrafts: typeof outreachDrafts;
-  jobs: typeof jobs;
-};

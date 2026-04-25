@@ -2,12 +2,21 @@ import { NextResponse, type NextRequest } from "next/server";
 import { parseCsv } from "@/lib/parsing/csv";
 import { parseXlsx } from "@/lib/parsing/xlsx";
 import { autoMapHeaders } from "@/lib/import/columnMap";
-import { requireOrgAndUser } from "@/lib/org";
+import { requireSession, requireAccountAccess } from "@/lib/auth/context";
 
 export const runtime = "nodejs";
 
-export async function POST(req: NextRequest) {
-  await requireOrgAndUser();
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ accountId: string }> },
+) {
+  const { accountId } = await params;
+  const session = await requireSession();
+  try {
+    await requireAccountAccess(session, accountId);
+  } catch {
+    return new NextResponse("not found", { status: 404 });
+  }
 
   const form = await req.formData();
   const file = form.get("file");

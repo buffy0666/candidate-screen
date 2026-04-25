@@ -11,16 +11,20 @@ type PreviewResponse = {
 };
 
 type CommitResponse = {
-  importId: string;
-  insertedIds: string[];
+  importBatchId: string;
+  insertedCandidateIds: string[];
+  insertedAccountCandidateIds: string[];
+  weakMatchCount: number;
+  errors: Array<unknown>;
   insertedCandidates: Array<{
     id: string;
+    accountCandidateId: string;
     fullName: string;
     currentTitle: string | null;
     email: string | null;
     location: string | null;
+    matchStrength: "strong" | "created" | "weak_review";
   }>;
-  errors: Array<unknown>;
 };
 
 type JobOption = {
@@ -34,7 +38,13 @@ type ScoreResponse = {
   errors: number;
 };
 
-export function ImportWizard({ jobs }: { jobs: JobOption[] }) {
+export function ImportWizard({
+  accountId,
+  jobs,
+}: {
+  accountId: string;
+  jobs: JobOption[];
+}) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [mapping, setMapping] = useState<Record<string, CanonicalField | "">>({});
@@ -50,7 +60,10 @@ export function ImportWizard({ jobs }: { jobs: JobOption[] }) {
     setError(null);
     const fd = new FormData();
     fd.append("file", file);
-    const res = await fetch("/api/import/preview", { method: "POST", body: fd });
+    const res = await fetch(`/api/accounts/${accountId}/import/preview`, {
+      method: "POST",
+      body: fd,
+    });
     if (!res.ok) {
       setError(await res.text());
       return;
@@ -69,7 +82,7 @@ export function ImportWizard({ jobs }: { jobs: JobOption[] }) {
     for (const [k, v] of Object.entries(mapping)) {
       if (v) cleaned[k] = v as CanonicalField;
     }
-    const res = await fetch("/api/import/commit", {
+    const res = await fetch(`/api/accounts/${accountId}/import/commit`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -91,13 +104,14 @@ export function ImportWizard({ jobs }: { jobs: JobOption[] }) {
     if (!result || !selectedJobId) return;
     setScoring(true);
     setError(null);
-    const res = await fetch("/api/score/run", {
+    const res = await fetch(`/api/accounts/${accountId}/score/run`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         jobDescriptionId: selectedJobId,
         scope: "selected",
-        candidateIds: result.insertedIds,
+        candidateIds: result.insertedCandidateIds,
+        importBatchId: result.importBatchId,
       }),
     });
     setScoring(false);
@@ -141,7 +155,7 @@ export function ImportWizard({ jobs }: { jobs: JobOption[] }) {
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
             {preview.headers.map((h) => (
               <div key={h} className="flex items-center gap-2">
-                <code className="text-sm text-slate-700 flex-1">{h}</code>
+                <code className="flex-1 text-sm text-slate-700">{h}</code>
                 <select
                   value={mapping[h] ?? ""}
                   onChange={(e) =>
@@ -165,7 +179,7 @@ export function ImportWizard({ jobs }: { jobs: JobOption[] }) {
             onClick={onCommit}
             className="mt-4 rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
           >
-            {committing ? "Importing…" : "Import"}
+            {committing ? "Importing…" : "Import into this account"}
           </button>
         </div>
       )}
@@ -174,32 +188,33 @@ export function ImportWizard({ jobs }: { jobs: JobOption[] }) {
         <div className="space-y-4 rounded-lg border border-green-200 bg-green-50 p-4">
           <div>
             <p className="text-sm font-medium text-green-900">
-              Step 1 complete. Imported {result.insertedIds.length} candidates.
+              Step 1 complete. Imported {result.insertedCandidateIds.length} candidates into this account.
             </p>
             <p className="mt-1 text-sm text-green-800">
-              {result.errors.length} row issues were logged. Next, pick the job description you want this batch assessed against.
+              {result.errors.length} row issues were logged.
+              {result.weakMatchCount > 0 && (
+                <>
+                  {" "}
+                  {result.weakMatchCount} possible duplicate{result.weakMatchCount === 1 ? "" : "s"} were flagged for admin review.
+                </>
+              )}{" "}
+              Next, pick the JD you want this batch assessed against.
             </p>
           </div>
 
           <div className="rounded-lg border bg-white p-4">
-            <h3 className="font-medium">Step 2, select the job description</h3>
+            <h3 className="font-medium">Step 2 — select the job description</h3>
             {!jobs.length ? (
               <div className="mt-3 space-y-3 text-sm text-slate-700">
                 <p>
-                  There are no job descriptions yet, so this workflow cannot continue until you add one.
+                  This account has no job descriptions yet, so this workflow can&apos;t continue until you add one.
                 </p>
                 <div className="flex flex-wrap gap-3">
                   <Link
-                    href="/jobs/new"
+                    href={`/accounts/${accountId}/jds/new`}
                     className="rounded bg-slate-900 px-4 py-2 text-sm text-white"
                   >
                     Create job description
-                  </Link>
-                  <Link
-                    href="/jobs"
-                    className="rounded border border-slate-300 bg-white px-4 py-2 text-sm text-slate-700"
-                  >
-                    Go to jobs
                   </Link>
                 </div>
               </div>
@@ -226,12 +241,6 @@ export function ImportWizard({ jobs }: { jobs: JobOption[] }) {
                   >
                     {scoring ? "Scoring this import…" : "Run assessment for this import"}
                   </button>
-                  <Link
-                    href="/jobs/new"
-                    className="rounded border border-slate-300 bg-white px-4 py-2 text-sm text-slate-700"
-                  >
-                    Create another JD
-                  </Link>
                 </div>
               </div>
             )}
@@ -239,19 +248,20 @@ export function ImportWizard({ jobs }: { jobs: JobOption[] }) {
 
           {scoreResult && selectedJob && (
             <div className="rounded-lg border bg-white p-4">
-              <h3 className="font-medium">Step 3, assessment ready</h3>
+              <h3 className="font-medium">Step 3 — assessment ready</h3>
               <p className="mt-1 text-sm text-slate-700">
-                Scored {scoreResult.scored} candidates from this import against <span className="font-medium">{selectedJob.title}</span>.
+                Scored {scoreResult.scored} candidates from this import against{" "}
+                <span className="font-medium">{selectedJob.title}</span>.
               </p>
               <div className="mt-4 flex flex-wrap gap-3">
                 <Link
-                  href={`/assessments/${selectedJob.id}?importId=${result.importId}`}
+                  href={`/accounts/${accountId}/assessments/${selectedJob.id}?importId=${result.importBatchId}`}
                   className="rounded bg-slate-900 px-4 py-2 text-sm text-white"
                 >
-                  View this import’s assessment
+                  View this import&apos;s assessment
                 </Link>
                 <Link
-                  href="/assessments"
+                  href={`/accounts/${accountId}/assessments`}
                   className="rounded border border-slate-300 bg-white px-4 py-2 text-sm text-slate-700"
                 >
                   All assessments
@@ -264,7 +274,7 @@ export function ImportWizard({ jobs }: { jobs: JobOption[] }) {
             <div className="flex items-center justify-between gap-3">
               <h3 className="font-medium">Candidates from this load</h3>
               <Link
-                href="/candidates"
+                href={`/accounts/${accountId}/candidates`}
                 className="text-sm text-blue-700 underline"
               >
                 See all candidates
@@ -273,15 +283,31 @@ export function ImportWizard({ jobs }: { jobs: JobOption[] }) {
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               {result.insertedCandidates.map((candidate) => (
                 <Link
-                  key={candidate.id}
-                  href={`/candidates/${candidate.id}`}
+                  key={candidate.accountCandidateId}
+                  href={`/accounts/${accountId}/candidates/${candidate.accountCandidateId}`}
                   className="rounded border bg-slate-50 p-3 hover:bg-white hover:shadow-sm"
                 >
-                  <div className="font-medium text-slate-900">{candidate.fullName}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-medium text-slate-900">
+                      {candidate.fullName}
+                    </div>
+                    {candidate.matchStrength === "weak_review" && (
+                      <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-medium uppercase text-amber-800">
+                        review
+                      </span>
+                    )}
+                    {candidate.matchStrength === "strong" && (
+                      <span className="rounded bg-blue-100 px-2 py-0.5 text-[10px] font-medium uppercase text-blue-800">
+                        existing
+                      </span>
+                    )}
+                  </div>
                   <div className="text-sm text-slate-600">
                     {candidate.currentTitle ?? candidate.email ?? "Imported candidate"}
                   </div>
-                  <div className="text-xs text-slate-500">{candidate.location ?? "Location not provided"}</div>
+                  <div className="text-xs text-slate-500">
+                    {candidate.location ?? "Location not provided"}
+                  </div>
                 </Link>
               ))}
             </div>

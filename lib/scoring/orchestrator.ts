@@ -42,8 +42,10 @@ async function latestResumeText(candidateId: string): Promise<string | null> {
 
 export async function scoreCandidateAgainstJd(args: {
   orgId: string;
+  accountId: string;
   candidateId: string;
   jobDescriptionId: string;
+  importBatchId?: string;
 }) {
   const provider = await getProvider();
 
@@ -104,8 +106,10 @@ export async function scoreCandidateAgainstJd(args: {
 
   const row = {
     orgId: args.orgId,
+    accountId: args.accountId,
     candidateId: candidate.id,
     jobDescriptionId: jd.id,
+    importBatchId: args.importBatchId ?? null,
     provider: result.meta.provider,
     model: result.meta.model,
     promptVersion: result.meta.promptVersion,
@@ -143,8 +147,10 @@ export async function scoreCandidateAgainstJd(args: {
 
 export async function scoreBatch(args: {
   orgId: string;
+  accountId: string;
   candidateIds: string[];
   jobDescriptionId: string;
+  importBatchId?: string;
   concurrency?: number;
 }) {
   return mapWithConcurrency(
@@ -154,8 +160,10 @@ export async function scoreBatch(args: {
       try {
         return await scoreCandidateAgainstJd({
           orgId: args.orgId,
+          accountId: args.accountId,
           candidateId,
           jobDescriptionId: args.jobDescriptionId,
+          importBatchId: args.importBatchId,
         });
       } catch (err) {
         return {

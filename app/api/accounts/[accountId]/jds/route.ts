@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/lib/db/client";
 import { jobDescriptions } from "@/lib/db/schema";
 import { getProvider } from "@/lib/ai/factory";
-import { requireOrgAndUser } from "@/lib/org";
+import { requireSession, requireAccountAccess } from "@/lib/auth/context";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -15,8 +15,18 @@ const BodySchema = z.object({
   source: z.enum(["pasted", "uploaded"]).default("pasted"),
 });
 
-export async function POST(req: NextRequest) {
-  const { orgId, userId } = await requireOrgAndUser();
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ accountId: string }> },
+) {
+  const { accountId } = await params;
+  const session = await requireSession();
+  try {
+    await requireAccountAccess(session, accountId);
+  } catch {
+    return new NextResponse("not found", { status: 404 });
+  }
+
   const body = BodySchema.parse(await req.json());
 
   const provider = await getProvider();
@@ -31,13 +41,14 @@ export async function POST(req: NextRequest) {
   const [row] = await db
     .insert(jobDescriptions)
     .values({
-      orgId,
+      orgId: session.orgId,
+      accountId,
       title: body.title,
       company: body.company,
       rawText: body.rawText,
       source: body.source,
       parsed,
-      createdBy: userId,
+      createdBy: session.userId,
     })
     .returning({ id: jobDescriptions.id });
 

@@ -1,16 +1,21 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { candidates, resumes } from "@/lib/db/schema";
+import {
+  candidates,
+  resumes,
+  accountCandidates,
+  accountAssignments,
+} from "@/lib/db/schema";
 import { uploadResumeFile } from "@/lib/supabase/storage";
 import { extractResume } from "@/lib/parsing/resume";
-import { requireOrgAndUser } from "@/lib/org";
+import { requireSession } from "@/lib/auth/context";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
-  const { orgId } = await requireOrgAndUser();
+  const session = await requireSession();
 
   const form = await req.formData();
   const file = form.get("file");
@@ -24,8 +29,33 @@ export async function POST(req: NextRequest) {
     .from(candidates)
     .where(eq(candidates.id, candidateId))
     .limit(1);
-  if (!candidate || candidate.orgId !== orgId) {
+  if (!candidate || candidate.orgId !== session.orgId) {
     return new NextResponse("not found", { status: 404 });
+  }
+
+  // Non-admins must share at least one account with this candidate.
+  if (session.role !== "admin") {
+    const links = await db
+      .select({ accountId: accountCandidates.accountId })
+      .from(accountCandidates)
+      .where(eq(accountCandidates.candidateId, candidateId));
+    if (!links.length) {
+      return new NextResponse("not found", { status: 404 });
+    }
+    const accountIds = links.map((l) => l.accountId);
+    const [allowed] = await db
+      .select({ accountId: accountAssignments.accountId })
+      .from(accountAssignments)
+      .where(
+        and(
+          eq(accountAssignments.userId, session.userId),
+          inArray(accountAssignments.accountId, accountIds),
+        ),
+      )
+      .limit(1);
+    if (!allowed) {
+      return new NextResponse("not found", { status: 404 });
+    }
   }
 
   const bytes = new Uint8Array(await file.arrayBuffer());

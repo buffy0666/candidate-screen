@@ -20,8 +20,10 @@ npm install
 cp .env.example .env.local
 # fill in DATABASE_URL, Supabase keys, ANTHROPIC_API_KEY (or set AI_PROVIDER=mock)
 
-# 3. push schema to Postgres
-npm run db:push
+# 3. apply migrations
+#    (the Phase 2 refactor ships as a generated migration with a backfill;
+#    db:push alone can't safely express the imports → import_batches rename)
+npm run db:migrate
 
 # 4. (optional) seed demo data
 npm run seed
@@ -29,6 +31,8 @@ npm run seed
 # 5. run dev server
 npm run dev
 ```
+
+After migrations have been applied, `npm run db:push` is fine again for additive schema work.
 
 Open http://localhost:3000 and sign in with a magic link.
 
@@ -47,14 +51,27 @@ See `.env.example`. Highlights:
 
 If `AI_PROVIDER` is unset and an Anthropic key is present, Anthropic is used; otherwise the MockProvider runs so the UI is fully demoable without a live key.
 
+## Workspace model
+
+Phase 2 of this project introduced a multi-account workspace shape:
+
+- An **organization** is a single workspace.
+- An **account** is a client company (e.g. "Acme Corp") and is the workflow container — every import, JD, and assessment lives under one account.
+- A **candidate** is a workspace-canonical repository record. The same canonical candidate can be linked to multiple accounts via `account_candidates` rows, each with its own ownership, status, notes, and source context.
+- **Roles**: `admin` sees every account in the workspace plus the global candidate repository. `manager` and `recruiter` only see candidates and JDs through accounts they are assigned to (`account_assignments`).
+- A user importing into an account becomes the default `primary_recruiter` for newly-created `account_candidates`. Existing links keep their current owner.
+- Cross-account candidate matching is per-workspace, not cross-tenant — a candidate is never deduped between two different orgs.
+
 ## Demo flow
 
-1. Sign in → seeded org is auto-created on first login.
-2. Candidates → Import CSV → use `seed/candidates.csv`.
-3. Each seeded candidate has a matching HTML resume in `seed/resumes/`; upload them on the candidate detail page.
-4. Jobs → New JD → paste `seed/job-description.md`.
-5. Go to the JD page and click "Score all candidates".
-6. Assessments → view the ranked list with strengths, gaps, and factor scores.
+1. Sign in → seeded org is auto-created on first login (the seeded admin email defaults to `demo@example.com`).
+2. Pick an account on `/accounts` (the seed data ships with `Acme Corp` and `Globex Inc`).
+3. Inside an account: **Imports → New** → upload `seed/candidates.csv` and run an assessment against the seeded JD.
+4. Each seeded candidate has a matching HTML resume in `seed/resumes/`; upload them on the candidate detail page within the account.
+5. **Jobs → New JD** to add another JD scoped to that account.
+6. **Assessments** → view the ranked list with strengths, gaps, and factor scores.
+7. **Repository** (admin only) → see every canonical candidate in the workspace and which accounts they appear in.
+8. **Admin → Accounts / Users** → create new accounts and assign managers / recruiters.
 
 ## Ranking rubric
 
@@ -81,20 +98,27 @@ The scoring prompt forbids: age, DOB, graduation year as age proxy, gender, race
 ## Project layout
 
 ```
-app/              Next.js routes (UI + API)
-  api/            Route handlers (import, resume, score, jobs, auth)
-  candidates/     List, import, detail
-  jobs/           List, new, detail
-  assessments/    Ranked-results views
+app/                          Next.js routes (UI + API)
+  accounts/[accountId]/       Per-account workflow (candidates, imports, JDs, assessments)
+  admin/                      Admin-only: account & user management
+  repository/                 Admin-only: workspace-canonical candidate browser
+  candidates,jobs,            Legacy global URLs — redirect to /accounts
+    assessments/
+  api/
+    accounts/[accountId]/     Account-scoped API (import, score, jds)
+    admin/                    Admin-only API
+    resume/upload             Resume upload (verifies account access)
+    auth/callback             Supabase magic-link callback
 lib/
-  ai/             Provider interface + Anthropic + Mock + prompts + zod schemas
-  parsing/        CSV / XLSX / PDF / HTML extractors
-  import/         Column mapping, normalization, commit
-  scoring/        Orchestrator + rubric + label mapping
-  db/             Drizzle schema + client
-  supabase/       Server / browser / admin clients + storage helpers
-components/       React UI components
-seed/             Sample CSV, JD, resumes, and seed script
+  auth/context.ts             Session, role, requireAdmin, requireAccountAccess
+  ai/                         Provider interface + Anthropic + Mock + prompts + zod schemas
+  parsing/                    CSV / XLSX / PDF / HTML extractors
+  import/                     Column mapping, normalization, identifier-aware commit
+  scoring/                    Orchestrator + rubric + label mapping
+  db/                         Drizzle schema + client + migrations
+  supabase/                   Server / browser / admin clients + storage helpers
+components/                   React UI components
+seed/                         Sample CSV, JD, resumes, and seed script
 ```
 
 ## Production hardening
