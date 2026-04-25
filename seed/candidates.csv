@@ -1,0 +1,6 @@
+first_name,last_name,full_name,email,phone,location,linkedin_url,current_title,years_experience,desired_salary,notes,resume_file_path,resume_url
+Maya,Patel,Maya Patel,maya.patel@example.com,555-0110,Austin TX,https://linkedin.com/in/mayapatel,Senior Backend Engineer,7,180000,Strong Go + Postgres background. Led payments migration.,resumes/maya.html,
+Jordan,Kim,Jordan Kim,jordan.kim@example.com,555-0111,Remote (US),https://linkedin.com/in/jordankim,Staff Platform Engineer,10,210000,Kubernetes + Terraform. Built multi-region infra.,resumes/jordan.html,
+Sasha,Rivera,Sasha Rivera,sasha.rivera@example.com,555-0112,New York NY,https://linkedin.com/in/sasharivera,Full-Stack Developer,3,140000,TypeScript + React + some Node. Early-career.,resumes/sasha.html,
+Taylor,Nguyen,Taylor Nguyen,taylor.nguyen@example.com,555-0113,Toronto ON,https://linkedin.com/in/taylornguyen,Frontend Engineer,5,160000,React + design-system experience. Limited backend.,resumes/taylor.html,
+Priya,Shah,Priya Shah,priya.shah@example.com,555-0114,San Francisco CA,https://linkedin.com/in/priyashah,Engineering Manager,12,240000,EM for platform team. Managed 8. Still hands-on in Go.,resumes/priya.html,
