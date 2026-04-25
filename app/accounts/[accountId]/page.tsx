@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { eq, desc, and, sql } from "drizzle-orm";
+import { eq, desc, sql } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db/client";
 import {
@@ -12,6 +12,26 @@ import { requireSession, requireAccountAccess } from "@/lib/auth/context";
 import { Nav } from "@/components/Nav";
 
 export const dynamic = "force-dynamic";
+
+const STATUS_CLASS: Record<string, string> = {
+  completed: "bg-emerald-50 text-emerald-700 border-emerald-100",
+  completed_with_errors: "bg-amber-50 text-amber-800 border-amber-100",
+  running: "bg-blue-50 text-blue-700 border-blue-100",
+  pending: "bg-slate-50 text-slate-600 border-slate-200",
+  failed: "bg-rose-50 text-rose-700 border-rose-100",
+};
+
+function statusLabel(status: string): string {
+  return status.replace(/_/g, " ");
+}
+
+function formatDate(d: Date | null | undefined) {
+  if (!d) return "—";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+  }).format(d);
+}
 
 export default async function AccountHome({
   params,
@@ -31,6 +51,16 @@ export default async function AccountHome({
     .select({ candidateCount: sql<number>`count(*)::int` })
     .from(accountCandidates)
     .where(eq(accountCandidates.accountId, accountId));
+
+  const [{ jdCount }] = await db
+    .select({ jdCount: sql<number>`count(*)::int` })
+    .from(jobDescriptions)
+    .where(eq(jobDescriptions.accountId, accountId));
+
+  const [{ assessmentCount }] = await db
+    .select({ assessmentCount: sql<number>`count(*)::int` })
+    .from(assessments)
+    .where(eq(assessments.accountId, accountId));
 
   const recentImports = await db
     .select({
@@ -75,116 +105,226 @@ export default async function AccountHome({
     .orderBy(desc(assessments.createdAt))
     .limit(5);
 
+  const tiles = [
+    {
+      label: "Candidates",
+      value: candidateCount,
+      href: `/accounts/${accountId}/candidates`,
+      hint: "View and manage pipeline",
+    },
+    {
+      label: "Job descriptions",
+      value: jdCount,
+      href: `/accounts/${accountId}/jds`,
+      hint: "Targets for scoring",
+    },
+    {
+      label: "Assessments",
+      value: assessmentCount,
+      href: `/accounts/${accountId}/assessments`,
+      hint: "Ranked match runs",
+    },
+  ];
+
   return (
     <>
       <Nav account={account} isAdmin={session.role === "admin"} />
-      <main className="mx-auto max-w-5xl px-6 py-8">
-        <h1 className="text-2xl font-semibold">{account.name}</h1>
-        <p className="text-sm text-slate-600">
-          /{account.slug} · {account.role}
-        </p>
-
-        <div className="mt-6 grid gap-4 sm:grid-cols-3">
-          <Link
-            href={`/accounts/${accountId}/candidates`}
-            className="rounded-lg border bg-white p-4 hover:shadow"
-          >
-            <div className="text-2xl font-semibold">{candidateCount}</div>
-            <div className="text-sm text-slate-500">Candidates</div>
-          </Link>
-          <Link
-            href={`/accounts/${accountId}/imports/new`}
-            className="rounded-lg border bg-white p-4 hover:shadow"
-          >
-            <div className="font-medium">Import CSV / XLSX →</div>
-            <div className="text-sm text-slate-500">Add candidates</div>
-          </Link>
-          <Link
-            href={`/accounts/${accountId}/jds/new`}
-            className="rounded-lg border bg-white p-4 hover:shadow"
-          >
-            <div className="font-medium">New job description →</div>
-            <div className="text-sm text-slate-500">For scoring</div>
-          </Link>
-        </div>
-
-        <section className="mt-8 grid gap-6 md:grid-cols-2">
-          <div className="rounded-lg border bg-white p-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-medium">Recent imports</h2>
+      <main className="mx-auto max-w-7xl px-6 py-8">
+        <header className="overflow-hidden rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 text-white shadow-card">
+          <div className="flex flex-col gap-6 px-7 py-7 lg:flex-row lg:items-end lg:justify-between">
+            <div className="max-w-2xl">
+              <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-200">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                Account workspace
+              </div>
+              <h1 className="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl">
+                {account.name}
+              </h1>
+              <p className="mt-2 text-sm leading-6 text-slate-300">
+                /{account.slug} · signed in as{" "}
+                <span className="font-medium text-slate-100">
+                  {account.role}
+                </span>
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <Link
-                href={`/accounts/${accountId}/imports`}
-                className="text-sm text-blue-700"
+                href={`/accounts/${accountId}/imports/new`}
+                className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-900 shadow-sm transition hover:bg-slate-100"
               >
-                See all
+                Import candidates
+              </Link>
+              <Link
+                href={`/accounts/${accountId}/jds/new`}
+                className="rounded-lg border border-white/15 bg-white/5 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10"
+              >
+                New job description
               </Link>
             </div>
-            <ul className="mt-3 space-y-2 text-sm">
+          </div>
+        </header>
+
+        <section className="mt-6 grid gap-4 sm:grid-cols-3">
+          {tiles.map((t) => (
+            <Link
+              key={t.label}
+              href={t.href}
+              className="group rounded-xl border border-slate-200 bg-white px-5 py-4 shadow-card transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-card-hover"
+            >
+              <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                {t.label}
+              </div>
+              <div className="mt-2 flex items-baseline gap-2">
+                <div className="text-3xl font-semibold tracking-tight text-slate-900">
+                  {t.value}
+                </div>
+                <span className="text-xs text-slate-400 group-hover:text-slate-600">
+                  →
+                </span>
+              </div>
+              <div className="mt-1 text-xs text-slate-500">{t.hint}</div>
+            </Link>
+          ))}
+        </section>
+
+        <section className="mt-6 grid gap-5 lg:grid-cols-2">
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card">
+            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/60 px-5 py-3">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Recent imports
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Last batches uploaded into {account.name}
+                </p>
+              </div>
+              <Link
+                href={`/accounts/${accountId}/imports`}
+                className="text-xs font-semibold text-slate-700 transition hover:text-slate-900"
+              >
+                See all →
+              </Link>
+            </div>
+            <ul className="divide-y divide-slate-100 text-sm">
               {recentImports.map((b) => (
-                <li key={b.id} className="flex justify-between">
-                  <span className="truncate">{b.filename}</span>
-                  <span className="text-slate-500">{b.rowCount} rows</span>
+                <li
+                  key={b.id}
+                  className="flex items-center justify-between gap-3 px-5 py-3"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-medium text-slate-800">
+                      {b.filename}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {b.rowCount} rows · {formatDate(b.createdAt)}
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize ${
+                      STATUS_CLASS[b.status] ??
+                      "bg-slate-50 text-slate-600 border-slate-200"
+                    }`}
+                  >
+                    {statusLabel(b.status)}
+                  </span>
                 </li>
               ))}
               {!recentImports.length && (
-                <li className="text-slate-500">No imports yet.</li>
+                <li className="px-5 py-8 text-center text-sm text-slate-500">
+                  No imports yet.{" "}
+                  <Link
+                    href={`/accounts/${accountId}/imports/new`}
+                    className="font-medium text-slate-800 underline-offset-2 hover:underline"
+                  >
+                    Upload a CSV
+                  </Link>{" "}
+                  to begin.
+                </li>
               )}
             </ul>
           </div>
 
-          <div className="rounded-lg border bg-white p-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-medium">Job descriptions</h2>
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card">
+            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/60 px-5 py-3">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Job descriptions
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Targets used to rank candidates
+                </p>
+              </div>
               <Link
                 href={`/accounts/${accountId}/jds`}
-                className="text-sm text-blue-700"
+                className="text-xs font-semibold text-slate-700 transition hover:text-slate-900"
               >
-                See all
+                See all →
               </Link>
             </div>
-            <ul className="mt-3 space-y-2 text-sm">
+            <ul className="divide-y divide-slate-100 text-sm">
               {jds.map((j) => (
-                <li key={j.id} className="flex justify-between gap-3">
+                <li
+                  key={j.id}
+                  className="flex items-center justify-between gap-3 px-5 py-3"
+                >
                   <Link
                     href={`/accounts/${accountId}/jds/${j.id}`}
-                    className="truncate text-blue-700"
+                    className="min-w-0 truncate font-medium text-slate-800 hover:text-slate-950"
                   >
                     {j.title}
                   </Link>
-                  <span className="shrink-0 text-slate-500">
+                  <span className="shrink-0 text-xs text-slate-500">
                     {j.company ?? "—"}
                   </span>
                 </li>
               ))}
               {!jds.length && (
-                <li className="text-slate-500">No JDs yet.</li>
+                <li className="px-5 py-8 text-center text-sm text-slate-500">
+                  No job descriptions yet.
+                </li>
               )}
             </ul>
           </div>
         </section>
 
         {recentAssessments.length > 0 && (
-          <section className="mt-6 rounded-lg border bg-white p-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-medium">Recent assessments</h2>
+          <section className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card">
+            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/60 px-5 py-3">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Recent assessments
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Latest scoring runs across {account.name}
+                </p>
+              </div>
               <Link
                 href={`/accounts/${accountId}/assessments`}
-                className="text-sm text-blue-700"
+                className="text-xs font-semibold text-slate-700 transition hover:text-slate-900"
               >
-                See all
+                See all →
               </Link>
             </div>
-            <ul className="mt-3 space-y-2 text-sm">
+            <ul className="divide-y divide-slate-100 text-sm">
               {recentAssessments.map((a) => (
-                <li key={a.id} className="flex items-center justify-between">
+                <li
+                  key={a.id}
+                  className="flex items-center justify-between gap-4 px-5 py-3"
+                >
                   <Link
                     href={`/accounts/${accountId}/assessments/${a.jdId}`}
-                    className="truncate text-blue-700"
+                    className="min-w-0 truncate font-medium text-slate-800 hover:text-slate-950"
                   >
                     {a.jdTitle}
                   </Link>
-                  <span className="text-slate-500">
-                    {a.label ?? "—"} · {a.score ?? "—"}
+                  <span className="flex shrink-0 items-center gap-3 text-xs text-slate-500">
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-700">
+                      {a.label ?? "—"}
+                    </span>
+                    <span className="font-medium text-slate-700">
+                      {a.score ?? "—"}
+                    </span>
+                    <span>{formatDate(a.createdAt)}</span>
                   </span>
                 </li>
               ))}
@@ -192,9 +332,8 @@ export default async function AccountHome({
           </section>
         )}
 
-        {/* Discreet hint for users with read-only collaborator access. */}
         {account.role !== "admin" && account.role !== "manager" && (
-          <p className="mt-8 text-xs text-slate-500">
+          <p className="mt-6 text-xs text-slate-500">
             You have access to {account.name} as a recruiter. Reach out to a
             manager or admin to extend your scope.
           </p>

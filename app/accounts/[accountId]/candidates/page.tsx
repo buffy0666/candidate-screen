@@ -13,13 +13,13 @@ import { Nav } from "@/components/Nav";
 export const dynamic = "force-dynamic";
 
 const STATUS_CLASS: Record<string, string> = {
-  new: "bg-slate-100 text-slate-700",
-  sourced: "bg-blue-100 text-blue-800",
-  screening: "bg-amber-100 text-amber-800",
-  submitted: "bg-violet-100 text-violet-800",
-  placed: "bg-emerald-100 text-emerald-800",
-  rejected: "bg-rose-100 text-rose-800",
-  archived: "bg-slate-100 text-slate-500",
+  new: "bg-slate-100 text-slate-700 border-slate-200",
+  sourced: "bg-blue-50 text-blue-700 border-blue-100",
+  screening: "bg-amber-50 text-amber-800 border-amber-100",
+  submitted: "bg-violet-50 text-violet-700 border-violet-100",
+  placed: "bg-emerald-50 text-emerald-700 border-emerald-100",
+  rejected: "bg-rose-50 text-rose-700 border-rose-100",
+  archived: "bg-slate-50 text-slate-500 border-slate-200",
 };
 
 export default async function AccountCandidatesPage({
@@ -70,40 +70,48 @@ export default async function AccountCandidatesPage({
   return (
     <>
       <Nav account={account} isAdmin={session.role === "admin"} />
-      <main className="mx-auto max-w-6xl px-6 py-8">
-        <div className="mb-6 flex items-center justify-between">
+      <main className="mx-auto max-w-7xl px-6 py-8">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-semibold">Candidates</h1>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+              {account.name}
+            </div>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
+              Candidates
+            </h1>
             <p className="text-sm text-slate-600">
-              {count} in {account.name}
+              {count} {count === 1 ? "candidate" : "candidates"} linked to this
+              account.
             </p>
           </div>
-          <Link
-            href={`/accounts/${accountId}/imports/new`}
-            className="rounded bg-slate-900 px-4 py-2 text-sm text-white"
-          >
-            Import CSV / XLSX
-          </Link>
+          <div className="flex items-center gap-2">
+            <Link
+              href={`/accounts/${accountId}/imports/new`}
+              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
+            >
+              Import CSV / XLSX
+            </Link>
+          </div>
         </div>
 
-        <div className="overflow-hidden rounded-lg border bg-white">
-          <table className="min-w-full divide-y text-sm">
-            <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card">
+          <table className="min-w-full divide-y divide-slate-100 text-sm">
+            <thead className="bg-slate-50/70 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
               <tr>
-                <th className="px-4 py-2">Name</th>
-                <th className="px-4 py-2">Title</th>
-                <th className="px-4 py-2">Location</th>
-                <th className="px-4 py-2">Years</th>
-                <th className="px-4 py-2">Status</th>
-                <th className="px-4 py-2">Recruiter</th>
+                <th className="px-5 py-3">Name</th>
+                <th className="px-5 py-3">Title</th>
+                <th className="px-5 py-3">Location</th>
+                <th className="px-5 py-3">Years</th>
+                <th className="px-5 py-3">Status</th>
+                <th className="px-5 py-3">Recruiter</th>
               </tr>
             </thead>
-            <tbody className="divide-y">
+            <tbody className="divide-y divide-slate-100">
               {rows.map((c) => (
-                <tr key={c.acId} className="hover:bg-slate-50">
-                  <td className="px-4 py-2">
+                <tr key={c.acId} className="transition hover:bg-slate-50/60">
+                  <td className="px-5 py-3">
                     <Link
-                      className="text-blue-700"
+                      className="font-medium text-slate-900 hover:text-slate-700"
                       href={`/accounts/${accountId}/candidates/${c.acId}`}
                     >
                       {c.fullName ?? "(no name)"}
@@ -112,27 +120,44 @@ export default async function AccountCandidatesPage({
                       <div className="text-xs text-slate-500">{c.email}</div>
                     )}
                   </td>
-                  <td className="px-4 py-2">{c.currentTitle ?? "—"}</td>
-                  <td className="px-4 py-2">{c.location ?? "—"}</td>
-                  <td className="px-4 py-2">{c.yearsExperience ?? "—"}</td>
-                  <td className="px-4 py-2">
+                  <td className="px-5 py-3 text-slate-700">
+                    {c.currentTitle ?? "—"}
+                  </td>
+                  <td className="px-5 py-3 text-slate-700">
+                    {c.location ?? "—"}
+                  </td>
+                  <td className="px-5 py-3 tabular-nums text-slate-700">
+                    {c.yearsExperience ?? "—"}
+                  </td>
+                  <td className="px-5 py-3">
                     <span
-                      className={`rounded px-2 py-0.5 text-xs ${
-                        STATUS_CLASS[c.status] ?? "bg-slate-100"
+                      className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize ${
+                        STATUS_CLASS[c.status] ??
+                        "bg-slate-50 text-slate-600 border-slate-200"
                       }`}
                     >
                       {c.status}
                     </span>
                   </td>
-                  <td className="px-4 py-2 text-slate-600">
+                  <td className="px-5 py-3 text-slate-600">
                     {c.recruiterEmail ?? "—"}
                   </td>
                 </tr>
               ))}
               {!rows.length && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
-                    No candidates in this account yet. Import a CSV to start.
+                  <td
+                    colSpan={6}
+                    className="px-5 py-12 text-center text-sm text-slate-500"
+                  >
+                    No candidates in this account yet.{" "}
+                    <Link
+                      href={`/accounts/${accountId}/imports/new`}
+                      className="font-medium text-slate-800 underline-offset-2 hover:underline"
+                    >
+                      Import a CSV
+                    </Link>{" "}
+                    to get started.
                   </td>
                 </tr>
               )}
