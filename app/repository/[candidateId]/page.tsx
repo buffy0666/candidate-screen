@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { eq, desc, and } from "drizzle-orm";
+import { eq, desc, and, or, inArray } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db/client";
 import {
@@ -65,7 +65,10 @@ export default async function CanonicalCandidate({
         .from(accountCandidateCollaborators)
         .innerJoin(users, eq(users.id, accountCandidateCollaborators.userId))
         .where(
-          eq(accountCandidateCollaborators.accountCandidateId, links[0].acId),
+          inArray(
+            accountCandidateCollaborators.accountCandidateId,
+            links.map((l) => l.acId),
+          ),
         )
     : [];
   const collabsByLink = new Map<string, string[]>();
@@ -87,7 +90,10 @@ export default async function CanonicalCandidate({
     .where(
       and(
         eq(candidateMergeSuggestions.orgId, c.orgId),
-        eq(candidateMergeSuggestions.candidateAId, c.id),
+        or(
+          eq(candidateMergeSuggestions.candidateAId, c.id),
+          eq(candidateMergeSuggestions.candidateBId, c.id),
+        ),
       ),
     );
 
@@ -206,23 +212,35 @@ export default async function CanonicalCandidate({
 
         {merges.length > 0 && (
           <section className="rounded-lg border border-amber-200 bg-amber-50 p-4">
-            <h2 className="font-medium text-amber-900">
-              Merge suggestions ({merges.length})
-            </h2>
+            <div className="flex items-center justify-between">
+              <h2 className="font-medium text-amber-900">
+                Merge suggestions ({merges.length})
+              </h2>
+              <Link
+                href="/admin/merges"
+                className="text-xs text-amber-900 underline"
+              >
+                Review queue →
+              </Link>
+            </div>
             <ul className="mt-2 space-y-2 text-sm">
-              {merges.map((m) => (
-                <li key={m.id}>
-                  <Link
-                    href={`/repository/${m.candidateBId}`}
-                    className="text-amber-900 underline"
-                  >
-                    Possible match
-                  </Link>
-                  <span className="ml-2 text-amber-800">
-                    {m.reason} · {m.status}
-                  </span>
-                </li>
-              ))}
+              {merges.map((m) => {
+                const otherId =
+                  m.candidateAId === c.id ? m.candidateBId : m.candidateAId;
+                return (
+                  <li key={m.id}>
+                    <Link
+                      href={`/repository/${otherId}`}
+                      className="text-amber-900 underline"
+                    >
+                      Possible match
+                    </Link>
+                    <span className="ml-2 text-amber-800">
+                      {m.reason} · {m.status}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           </section>
         )}

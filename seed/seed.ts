@@ -14,12 +14,14 @@ import {
   candidateIdentifiers,
   resumes,
   jobDescriptions,
+  candidateMergeSuggestions,
 } from "../lib/db/schema";
 import { parseCsv } from "../lib/parsing/csv";
 import { autoMapHeaders, type CanonicalField } from "../lib/import/columnMap";
 import { normalizeRow } from "../lib/import/normalize";
 import { extractHtmlText } from "../lib/parsing/html";
 import { getProvider } from "../lib/ai/factory";
+import { scoreCandidateAgainstJd } from "../lib/scoring/orchestrator";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -250,6 +252,10 @@ async function main() {
   }
 
   // Seed JD on Acme.
+  const provider = await getProvider();
+  const jdText = await readFile(join(__dirname, "job-description.md"), "utf8");
+
+  let primaryJdId: string | null = null;
   const [jdExists] = await db
     .select({ id: jobDescriptions.id })
     .from(jobDescriptions)
@@ -261,9 +267,9 @@ async function main() {
     )
     .limit(1);
 
-  if (!jdExists) {
-    const jdText = await readFile(join(__dirname, "job-description.md"), "utf8");
-    const provider = await getProvider();
+  if (jdExists) {
+    primaryJdId = jdExists.id;
+  } else {
     let parsed = null;
     try {
       const res = await provider.extractJobDescription(jdText);
@@ -271,22 +277,129 @@ async function main() {
     } catch (err) {
       console.warn("JD extract skipped:", err instanceof Error ? err.message : err);
     }
+    const [inserted] = await db
+      .insert(jobDescriptions)
+      .values({
+        orgId: org.id,
+        accountId: acme.id,
+        title: "Senior Backend Engineer — Payments",
+        company: "Acme Corp",
+        rawText: jdText,
+        source: "uploaded",
+        parsed,
+        createdBy: adminUser.id,
+      })
+      .returning({ id: jobDescriptions.id });
+    primaryJdId = inserted.id;
+  }
+
+  // Seed a second, shorter JD on Globex so the admin's multi-account
+  // experience has content on both sides.
+  const [secondJdExists] = await db
+    .select({ id: jobDescriptions.id })
+    .from(jobDescriptions)
+    .where(
+      and(
+        eq(jobDescriptions.accountId, globex.id),
+        eq(jobDescriptions.title, "Staff Platform Engineer"),
+      ),
+    )
+    .limit(1);
+  if (!secondJdExists) {
+    const secondJdText =
+      `# Staff Platform Engineer — Globex\n\n` +
+      `We are looking for a Staff Platform Engineer to lead infrastructure ` +
+      `across multiple regions. Must have 8+ years of experience with ` +
+      `Kubernetes, Terraform, and observability tooling (Prometheus, ` +
+      `OpenTelemetry). Remote within the US is fine.\n\n` +
+      `Nice-to-have: Go, internal platform product experience, incident ` +
+      `command.\n`;
+    let parsed = null;
+    try {
+      const res = await provider.extractJobDescription(secondJdText);
+      parsed = res.value;
+    } catch (err) {
+      console.warn("second JD extract skipped:", err instanceof Error ? err.message : err);
+    }
     await db.insert(jobDescriptions).values({
       orgId: org.id,
-      accountId: acme.id,
-      title: "Senior Backend Engineer — Payments",
-      company: "Acme Corp",
-      rawText: jdText,
-      source: "uploaded",
+      accountId: globex.id,
+      title: "Staff Platform Engineer",
+      company: "Globex Inc",
+      rawText: secondJdText,
+      source: "pasted",
       parsed,
       createdBy: adminUser.id,
     });
+  }
+
+  // Run a small demo batch of assessments on Acme so the Assessments tab
+  // is populated out of the box. Mock provider makes this free and
+  // deterministic; Anthropic will also work. Skippable via env.
+  const skipSeedAssess = ["1", "true", "yes"].includes(
+    (process.env.SEED_SKIP_ASSESSMENTS ?? "").toLowerCase(),
+  );
+  if (primaryJdId && !skipSeedAssess) {
+    const linked = await db
+      .select({ candidateId: accountCandidates.candidateId })
+      .from(accountCandidates)
+      .where(eq(accountCandidates.accountId, acme.id))
+      .limit(4);
+    for (const l of linked) {
+      try {
+        await scoreCandidateAgainstJd({
+          orgId: org.id,
+          accountId: acme.id,
+          candidateId: l.candidateId,
+          jobDescriptionId: primaryJdId,
+        });
+      } catch (err) {
+        console.warn(
+          "demo assessment skipped:",
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+  }
+
+  // Seed a synthetic merge suggestion so the review queue is demoable.
+  // Take two distinct candidates on Acme — with no shared identifier —
+  // and file a suggestion pointing at them.
+  const pair = await db
+    .select({ id: candidates.id, fullName: candidates.fullName })
+    .from(candidates)
+    .where(eq(candidates.orgId, org.id))
+    .limit(2);
+  if (pair.length === 2 && pair[0].id !== pair[1].id) {
+    const [existing] = await db
+      .select({ id: candidateMergeSuggestions.id })
+      .from(candidateMergeSuggestions)
+      .where(
+        and(
+          eq(candidateMergeSuggestions.orgId, org.id),
+          eq(candidateMergeSuggestions.candidateAId, pair[0].id),
+          eq(candidateMergeSuggestions.candidateBId, pair[1].id),
+        ),
+      )
+      .limit(1);
+    if (!existing) {
+      await db.insert(candidateMergeSuggestions).values({
+        orgId: org.id,
+        candidateAId: pair[0].id,
+        candidateBId: pair[1].id,
+        reason:
+          "demo: these two records share a similar name prefix. Review and either dismiss or merge.",
+        score: "0.62",
+      });
+    }
   }
 
   console.log(
     `Seed complete. Demo workspace ready.\n` +
       `  admin       → ${seedEmail}\n` +
       `  recruiter   → recruiter@example.com (assigned to Acme Corp only)\n` +
+      `  accounts    → Acme Corp (with JD + sample assessments), Globex Inc (admin-only)\n` +
+      `  merge queue → 1 synthetic suggestion for demo\n` +
       `Sign in to view the demo.`,
   );
   process.exit(0);

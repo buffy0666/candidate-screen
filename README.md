@@ -68,10 +68,14 @@ Phase 2 of this project introduced a multi-account workspace shape:
 2. Pick an account on `/accounts` (the seed data ships with `Acme Corp` and `Globex Inc`).
 3. Inside an account: **Imports → New** → upload `seed/candidates.csv` and run an assessment against the seeded JD.
 4. Each seeded candidate has a matching HTML resume in `seed/resumes/`; upload them on the candidate detail page within the account.
-5. **Jobs → New JD** to add another JD scoped to that account.
-6. **Assessments** → view the ranked list with strengths, gaps, and factor scores.
-7. **Repository** (admin only) → see every canonical candidate in the workspace and which accounts they appear in.
-8. **Admin → Accounts / Users** → create new accounts and assign managers / recruiters.
+5. **Jobs → New JD** to add another JD scoped to that account (Globex also ships with a seeded JD).
+6. **Assessments** → view the ranked list with strengths, gaps, and factor scores. The seed populates a handful of demo assessments on Acme so the ranked list is non-empty out of the box.
+7. On any per-account candidate page, edit the **Recruiter team** section to reassign the primary recruiter or add collaborators.
+8. **Repository** (admin only) → see every canonical candidate in the workspace and which accounts they appear in.
+9. **Merges** (admin only) → review pairs of candidates flagged as possible duplicates. Either dismiss (keep both separate) or merge — merging preserves identifiers, resumes, assessments, and per-account context on the surviving record.
+10. **Admin → Accounts / Users** → create new accounts, rename or re-slug an existing one, and assign managers / recruiters.
+
+Set `SEED_SKIP_ASSESSMENTS=1` to skip the demo scoring pass if you're running the seed without an AI provider and want it to finish faster.
 
 ## Ranking rubric
 

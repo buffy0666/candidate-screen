@@ -59,6 +59,12 @@ export function Nav({ account, isAdmin }: NavProps) {
               Repository
             </Link>
             <Link
+              href="/admin/merges"
+              className="text-sm text-slate-600 hover:text-slate-900"
+            >
+              Merges
+            </Link>
+            <Link
               href="/admin/accounts"
               className="text-sm text-slate-600 hover:text-slate-900"
             >

@@ -1,9 +1,11 @@
 import Link from "next/link";
-import { eq, desc, and } from "drizzle-orm";
+import { eq, desc, and, or } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db/client";
 import {
   accountCandidates,
+  accountCandidateCollaborators,
+  accountAssignments,
   candidates,
   resumes,
   assessments,
@@ -13,6 +15,7 @@ import {
 import { requireSession, requireAccountAccess } from "@/lib/auth/context";
 import { Nav } from "@/components/Nav";
 import { ResumeUpload } from "@/components/ResumeUpload";
+import { CollaboratorsForm } from "@/components/CollaboratorsForm";
 
 export const dynamic = "force-dynamic";
 
@@ -34,11 +37,9 @@ export default async function AccountCandidateDetail({
     .select({
       ac: accountCandidates,
       candidate: candidates,
-      recruiterEmail: users.email,
     })
     .from(accountCandidates)
     .innerJoin(candidates, eq(candidates.id, accountCandidates.candidateId))
-    .leftJoin(users, eq(users.id, accountCandidates.primaryRecruiterId))
     .where(
       and(
         eq(accountCandidates.id, acId),
@@ -70,6 +71,53 @@ export default async function AccountCandidateDetail({
       ),
     )
     .orderBy(desc(assessments.createdAt));
+
+  const collaboratorRows = await db
+    .select({
+      userId: accountCandidateCollaborators.userId,
+      email: users.email,
+    })
+    .from(accountCandidateCollaborators)
+    .innerJoin(users, eq(users.id, accountCandidateCollaborators.userId))
+    .where(eq(accountCandidateCollaborators.accountCandidateId, ac.id));
+
+  // Everyone who can be the primary or a collaborator on this account:
+  // admins in the org plus users explicitly assigned to this account.
+  const memberRows = await db
+    .select({
+      userId: users.id,
+      email: users.email,
+      role: users.role,
+      assignRole: accountAssignments.role,
+    })
+    .from(users)
+    .leftJoin(
+      accountAssignments,
+      and(
+        eq(accountAssignments.userId, users.id),
+        eq(accountAssignments.accountId, accountId),
+      ),
+    )
+    .where(
+      and(
+        eq(users.orgId, session.orgId),
+        or(
+          eq(users.role, "admin"),
+          eq(accountAssignments.accountId, accountId),
+        ),
+      ),
+    );
+
+  const members = memberRows.map((m) => ({
+    userId: m.userId,
+    email: m.email,
+    role: (m.role === "admin"
+      ? "admin"
+      : m.assignRole ?? "recruiter") as "admin" | "manager" | "recruiter",
+  }));
+
+  const canEditCollaborators =
+    account.role === "admin" || account.role === "manager";
 
   return (
     <>
@@ -114,8 +162,6 @@ export default async function AccountCandidateDetail({
             <dd>{ac.outreachState}</dd>
             <dt className="text-slate-500">Submission</dt>
             <dd>{ac.submissionState}</dd>
-            <dt className="text-slate-500">Primary recruiter</dt>
-            <dd>{link.recruiterEmail ?? "Unassigned"}</dd>
           </dl>
           {ac.fitSummary && (
             <p className="mt-3 whitespace-pre-wrap text-slate-700">
@@ -127,6 +173,25 @@ export default async function AccountCandidateDetail({
               <span className="font-medium">Account notes:</span> {ac.notes}
             </p>
           )}
+        </section>
+
+        <section className="rounded-lg border bg-white p-4 text-sm">
+          <h2 className="font-medium">Recruiter team</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            One primary recruiter owns this candidate within {account.name}.
+            Collaborators are additional recruiters who can see the same
+            context without taking over ownership.
+          </p>
+          <div className="mt-3">
+            <CollaboratorsForm
+              accountId={accountId}
+              acId={ac.id}
+              canEdit={canEditCollaborators}
+              primaryUserId={ac.primaryRecruiterId}
+              members={members}
+              collaborators={collaboratorRows}
+            />
+          </div>
         </section>
 
         <section className="rounded-lg border bg-white p-4">

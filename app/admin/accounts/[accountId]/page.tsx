@@ -10,6 +10,7 @@ import {
 import { requireAdmin } from "@/lib/auth/context";
 import { Nav } from "@/components/Nav";
 import { AccountAssignmentsForm } from "@/components/admin/AccountAssignmentsForm";
+import { AccountEditForm } from "@/components/admin/AccountEditForm";
 
 export const dynamic = "force-dynamic";
 
@@ -77,6 +78,25 @@ export default async function AdminAccountDetail({
         <p className="text-sm text-slate-600">
           /{account.slug} · {account.domain ?? "no domain"}
         </p>
+
+        <section className="mt-6 rounded-lg border bg-white p-4">
+          <h2 className="text-lg font-medium">Details</h2>
+          <p className="text-sm text-slate-600">
+            Rename the account, change its slug, or attach a domain and
+            internal notes.
+          </p>
+          <div className="mt-3">
+            <AccountEditForm
+              account={{
+                id: account.id,
+                name: account.name,
+                slug: account.slug,
+                domain: account.domain,
+                notes: account.notes,
+              }}
+            />
+          </div>
+        </section>
 
         <section className="mt-6">
           <h2 className="text-lg font-medium">Members</h2>
