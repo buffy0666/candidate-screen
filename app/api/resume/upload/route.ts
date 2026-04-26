@@ -96,6 +96,9 @@ export async function POST(req: NextRequest) {
       .update(resumes)
       .set({
         extractedText: extracted.text,
+        rawText: extracted.rawText,
+        profile: extracted.profile,
+        sourceKind: extracted.sourceKind,
         charCount: extracted.charCount,
         tokenEstimate: extracted.tokenEstimate,
         extractionStatus: "ok",
@@ -103,7 +106,12 @@ export async function POST(req: NextRequest) {
         updatedAt: new Date(),
       })
       .where(eq(resumes.id, row.id));
-    return NextResponse.json({ resumeId: row.id, charCount: extracted.charCount });
+    return NextResponse.json({
+      resumeId: row.id,
+      charCount: extracted.charCount,
+      sourceKind: extracted.sourceKind,
+      hasStructuredProfile: !!extracted.profile,
+    });
   } catch (err) {
     await db
       .update(resumes)

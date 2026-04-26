@@ -29,11 +29,16 @@ export function ResumeUpload({ candidateId }: { candidateId: string }) {
     <div className="mt-2">
       <input
         type="file"
-        accept=".pdf,.html,.htm,application/pdf,text/html"
+        accept=".pdf,.html,.htm,.txt,application/pdf,text/html,text/plain"
         onChange={onChange}
         disabled={busy}
         className="text-sm"
       />
+      <p className="mt-1 text-xs text-slate-500">
+        Accepts PDF, HTML, or plain text (.txt). For LinkedIn profiles, copy
+        the full page as text and upload — we&apos;ll extract structured
+        sections automatically.
+      </p>
       {busy && <span className="ml-2 text-xs text-slate-500">Uploading…</span>}
       {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
     </div>

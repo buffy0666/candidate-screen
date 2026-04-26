@@ -15,6 +15,13 @@
       "when": 1777200000000,
       "tag": "0001_accounts_repo_refactor",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1777300000000,
+      "tag": "0002_resume_profile",
+      "breakpoints": true
     }
   ]
 }

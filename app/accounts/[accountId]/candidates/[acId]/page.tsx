@@ -15,6 +15,7 @@ import {
 import { requireSession, requireAccountAccess } from "@/lib/auth/context";
 import { Nav } from "@/components/Nav";
 import { ResumeUpload } from "@/components/ResumeUpload";
+import { ResumeCards } from "@/components/ResumeCards";
 import { CollaboratorsForm } from "@/components/CollaboratorsForm";
 
 export const dynamic = "force-dynamic";
@@ -195,37 +196,22 @@ export default async function AccountCandidateDetail({
         </section>
 
         <section className="rounded-lg border bg-white p-4">
-          <h2 className="font-medium">Resume</h2>
+          <h2 className="font-medium">Resume / profile</h2>
           <ResumeUpload candidateId={c.id} />
-          <div className="mt-3 space-y-2">
-            {resumeRows.map((r) => (
-              <div key={r.id} className="rounded border p-3 text-sm">
-                <div className="flex items-center justify-between">
-                  <span>{r.originalFilename}</span>
-                  <span
-                    className={
-                      r.extractionStatus === "ok"
-                        ? "text-green-700"
-                        : r.extractionStatus === "failed"
-                          ? "text-red-700"
-                          : "text-amber-700"
-                    }
-                  >
-                    {r.extractionStatus}
-                  </span>
-                </div>
-                {r.extractionError && (
-                  <p className="mt-1 text-xs text-red-600">{r.extractionError}</p>
-                )}
-                <p className="mt-1 text-xs text-slate-500">
-                  {r.charCount ?? 0} chars · ~{r.tokenEstimate ?? 0} tokens
-                </p>
-              </div>
-            ))}
-            {!resumeRows.length && (
-              <p className="text-sm text-slate-500">No resume uploaded yet.</p>
-            )}
-          </div>
+          <ResumeCards
+            resumes={resumeRows.map((r) => ({
+              id: r.id,
+              originalFilename: r.originalFilename,
+              extractionStatus: r.extractionStatus,
+              extractionError: r.extractionError,
+              charCount: r.charCount,
+              tokenEstimate: r.tokenEstimate,
+              sourceKind: r.sourceKind,
+              profile: r.profile,
+              rawText: r.rawText,
+              extractedText: r.extractedText,
+            }))}
+          />
         </section>
 
         <section className="rounded-lg border bg-white p-4">

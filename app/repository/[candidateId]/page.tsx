@@ -14,6 +14,7 @@ import {
 } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth/context";
 import { Nav } from "@/components/Nav";
+import { ResumeCards } from "@/components/ResumeCards";
 
 export const dynamic = "force-dynamic";
 
@@ -190,24 +191,20 @@ export default async function CanonicalCandidate({
 
         <section className="rounded-lg border bg-white p-4">
           <h2 className="font-medium">Resumes ({resumeRows.length})</h2>
-          <ul className="mt-2 space-y-2 text-sm">
-            {resumeRows.map((r) => (
-              <li key={r.id} className="rounded border p-2">
-                <div className="flex items-center justify-between">
-                  <span>{r.originalFilename}</span>
-                  <span className="text-xs text-slate-500">
-                    {r.extractionStatus}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  {r.charCount ?? 0} chars · ~{r.tokenEstimate ?? 0} tokens
-                </p>
-              </li>
-            ))}
-            {!resumeRows.length && (
-              <li className="text-slate-500">No resumes uploaded yet.</li>
-            )}
-          </ul>
+          <ResumeCards
+            resumes={resumeRows.map((r) => ({
+              id: r.id,
+              originalFilename: r.originalFilename,
+              extractionStatus: r.extractionStatus,
+              extractionError: r.extractionError,
+              charCount: r.charCount,
+              tokenEstimate: r.tokenEstimate,
+              sourceKind: r.sourceKind,
+              profile: r.profile,
+              rawText: r.rawText,
+              extractedText: r.extractedText,
+            }))}
+          />
         </section>
 
         {merges.length > 0 && (

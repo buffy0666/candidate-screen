@@ -8,7 +8,8 @@ import {
 } from "@/lib/db/schema";
 import { getProvider } from "@/lib/ai/factory";
 import { aggregateScore, labelForScore } from "./rubric";
-import type { ParsedJD } from "@/lib/db/schema";
+import type { ParsedJD, ResumeProfile } from "@/lib/db/schema";
+import { buildScoringText } from "@/lib/parsing/linkedin-text";
 
 const DEFAULT_CONCURRENCY = 5;
 
@@ -32,12 +33,25 @@ async function mapWithConcurrency<T, R>(
 
 async function latestResumeText(candidateId: string): Promise<string | null> {
   const rows = await db
-    .select({ text: resumes.extractedText })
+    .select({
+      text: resumes.extractedText,
+      profile: resumes.profile,
+      sourceKind: resumes.sourceKind,
+    })
     .from(resumes)
     .where(eq(resumes.candidateId, candidateId))
     .orderBy(desc(resumes.createdAt))
     .limit(1);
-  return rows[0]?.text ?? null;
+  const row = rows[0];
+  if (!row) return null;
+  // For LinkedIn-derived profiles we feed the model a prioritised view that
+  // puts core sections first and labels posts/comments as lower-confidence
+  // social context, so engagement noise can't dominate scoring.
+  if (row.sourceKind === "linkedin_text" && row.profile) {
+    const built = buildScoringText(row.profile as ResumeProfile);
+    if (built) return built;
+  }
+  return row.text ?? null;
 }
 
 export async function scoreCandidateAgainstJd(args: {

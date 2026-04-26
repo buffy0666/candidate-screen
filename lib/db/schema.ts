@@ -382,7 +382,17 @@ export const resumes = pgTable(
     storagePath: text("storage_path").notNull(),
     mimeType: text("mime_type").notNull(),
     originalFilename: text("original_filename").notNull(),
+    // Cleaned, AI-friendly extraction (used by scoring).
     extractedText: text("extracted_text"),
+    // Original uploaded text where applicable (TXT/HTML). Preserved verbatim
+    // so we can re-parse with a better LinkedIn pipeline later without
+    // requiring re-upload.
+    rawText: text("raw_text"),
+    // Structured profile payload — currently populated for LinkedIn TXT
+    // captures. JSON-shape parallels lib/parsing/linkedin-text.ts
+    // LinkedInProfile so it can evolve without a migration.
+    profile: jsonb("profile").$type<ResumeProfile | null>(),
+    sourceKind: text("source_kind").notNull().default("unknown"),
     extractionStatus: extractionStatusEnum("extraction_status")
       .notNull()
       .default("pending"),
@@ -400,6 +410,30 @@ export const resumes = pgTable(
     ),
   }),
 );
+
+// Stored shape for resumes.profile. Mirrors LinkedInProfile but kept here so
+// the schema file is self-contained.
+export type ResumeProfile = {
+  name?: string;
+  headline?: string;
+  location?: string;
+  about?: string;
+  experience?: string;
+  education?: string;
+  skills?: string;
+  certifications?: string;
+  languages?: string;
+  volunteering?: string;
+  honors?: string;
+  publications?: string;
+  projects?: string;
+  recommendations?: string;
+  interests?: string;
+  courses?: string;
+  featured?: string;
+  posts?: string;
+  comments?: string;
+};
 
 // ---------- job descriptions ----------
 

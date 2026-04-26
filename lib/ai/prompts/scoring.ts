@@ -1,4 +1,4 @@
-export const SCORING_PROMPT_VERSION = "scoring-v1";
+export const SCORING_PROMPT_VERSION = "scoring-v2";
 
 export const SCORING_SYSTEM_PROMPT = `You are an expert technical recruiter evaluating a single candidate against a single job description.
 
@@ -8,6 +8,13 @@ You MUST NOT use or infer any of the following:
 - disability, pregnancy, family or marital status
 - photos, names as proxy for protected class
 If the resume or candidate data reveals any of these, ignore them entirely.
+
+The resume text may include sections labelled "[Social context — LinkedIn posts]" or
+"[Social context — LinkedIn comments]". These are LOW-CONFIDENCE engagement signal —
+treat them as optional supporting context only. They MUST NOT drive any factor score
+on their own and MUST NOT outweigh experience/education/skills/certifications evidence.
+If a candidate looks weak on core sections but active in posts/comments, do not inflate
+the score; reflect this in evidenceStrength.
 
 Evaluate the candidate on these factors, each scored 0-100 independently:
 
