@@ -419,6 +419,7 @@ export type ResumeProfile = {
   location?: string;
   about?: string;
   experience?: string;
+  experienceItems?: ResumeExperienceItem[];
   education?: string;
   skills?: string;
   certifications?: string;
@@ -433,6 +434,14 @@ export type ResumeProfile = {
   featured?: string;
   posts?: string;
   comments?: string;
+};
+
+export type ResumeExperienceItem = {
+  dates?: string;
+  title?: string;
+  company?: string;
+  location?: string;
+  description?: string;
 };
 
 // ---------- job descriptions ----------

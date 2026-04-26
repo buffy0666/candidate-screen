@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { ResumeProfile } from "@/lib/db/schema";
+import type { ResumeProfile, ResumeExperienceItem } from "@/lib/db/schema";
 
 export type ResumeCardData = {
   id: string;
@@ -32,6 +32,7 @@ export function ResumeCards({ resumes }: { resumes: ResumeCardData[] }) {
 function ResumeCard({ resume }: { resume: ResumeCardData }) {
   const profile = resume.profile;
   const isLinkedIn = resume.sourceKind === "linkedin_text";
+  const hasGeneratedResume = isLinkedIn && profile && hasAnyProfileContent(profile);
 
   return (
     <article className="overflow-hidden rounded-lg border bg-white text-sm shadow-sm">
@@ -57,17 +58,171 @@ function ResumeCard({ resume }: { resume: ResumeCardData }) {
         </p>
       )}
 
-      <div className="space-y-5 p-4">
-        {/* ---- Source-text tabs (Cleaned default, Raw secondary) ---- */}
-        <SourceTextTabs
-          cleaned={resume.extractedText}
-          raw={resume.rawText}
-        />
+      <div className="space-y-6 p-4">
+        {/* ---- Generated resume / normalized profile ---- */}
+        {hasGeneratedResume && profile && <GeneratedResume profile={profile} />}
 
-        {/* ---- Structured profile dashboard ---- */}
+        {/* ---- Source-text tabs (Cleaned default, Raw secondary) ---- */}
+        <SourceTextTabs cleaned={resume.extractedText} raw={resume.rawText} />
+
+        {/* ---- Detailed structured grid ---- */}
         {isLinkedIn && profile && <ProfileDashboard profile={profile} />}
       </div>
     </article>
+  );
+}
+
+// ---------- Generated Resume ----------
+
+function GeneratedResume({ profile }: { profile: ResumeProfile }) {
+  return (
+    <section className="rounded-lg border border-slate-200 bg-gradient-to-b from-white to-slate-50/50 p-5 shadow-sm">
+      <div className="mb-3 flex items-center justify-between">
+        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          Generated resume
+        </h3>
+        <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-blue-800">
+          From LinkedIn TXT
+        </span>
+      </div>
+
+      {profile.name && (
+        <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
+          {profile.name}
+        </h2>
+      )}
+      {(profile.headline || profile.location) && (
+        <p className="mt-1 text-sm text-slate-700">
+          {profile.headline}
+          {profile.headline && profile.location && (
+            <span className="px-2 text-slate-400">·</span>
+          )}
+          {profile.location && (
+            <span className="text-slate-600">{profile.location}</span>
+          )}
+        </p>
+      )}
+
+      {profile.about && (
+        <ResumeBlock label="About">
+          <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+            {profile.about}
+          </p>
+        </ResumeBlock>
+      )}
+
+      {(profile.experienceItems?.length ?? 0) > 0 && (
+        <ResumeBlock label="Experience">
+          <ol className="space-y-4">
+            {profile.experienceItems!.map((it, i) => (
+              <li key={i}>
+                <ExperienceEntry item={it} />
+              </li>
+            ))}
+          </ol>
+        </ResumeBlock>
+      )}
+      {/* Fallback if we couldn't parse structured items but have a string */}
+      {!profile.experienceItems?.length && profile.experience && (
+        <ResumeBlock label="Experience">
+          <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+            {profile.experience}
+          </p>
+        </ResumeBlock>
+      )}
+
+      <ResumeRowPair
+        left={{ label: "Education", body: profile.education }}
+        right={{ label: "Licenses & certifications", body: profile.certifications }}
+      />
+      <ResumeRowPair
+        left={{ label: "Skills", body: profile.skills }}
+        right={{ label: "Languages", body: profile.languages }}
+      />
+      <ResumeRowPair
+        left={{ label: "Volunteering", body: profile.volunteering }}
+        right={{ label: "Interests", body: profile.interests }}
+      />
+    </section>
+  );
+}
+
+function ExperienceEntry({ item }: { item: ResumeExperienceItem }) {
+  return (
+    <div className="rounded-md border border-slate-200 bg-white px-4 py-3">
+      {item.dates && (
+        <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+          {item.dates}
+        </div>
+      )}
+      {item.title && (
+        <div className="mt-0.5 text-base font-semibold text-slate-900">
+          {item.title}
+        </div>
+      )}
+      {item.company && (
+        <div className="text-sm text-slate-700">{item.company}</div>
+      )}
+      {item.location && (
+        <div className="text-xs text-slate-500">{item.location}</div>
+      )}
+      {item.description && (
+        <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+          {item.description}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ResumeBlock({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="mt-5">
+      <h4 className="mb-2 border-b border-slate-200 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+        {label}
+      </h4>
+      {children}
+    </div>
+  );
+}
+
+function ResumeRowPair({
+  left,
+  right,
+}: {
+  left: { label: string; body?: string };
+  right: { label: string; body?: string };
+}) {
+  if (!left.body && !right.body) return null;
+  return (
+    <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-2">
+      {left.body && (
+        <div>
+          <h4 className="mb-2 border-b border-slate-200 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            {left.label}
+          </h4>
+          <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+            {left.body}
+          </p>
+        </div>
+      )}
+      {right.body && (
+        <div>
+          <h4 className="mb-2 border-b border-slate-200 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            {right.label}
+          </h4>
+          <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+            {right.body}
+          </p>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -140,41 +295,20 @@ function SourceTextTabs({
 // ---------- structured profile dashboard ----------
 
 function ProfileDashboard({ profile }: { profile: ResumeProfile }) {
-  const hasAny =
-    profile.headline ||
-    profile.location ||
-    profile.about ||
-    profile.experience ||
-    profile.education ||
-    profile.certifications ||
-    profile.skills ||
-    profile.languages ||
-    profile.volunteering ||
-    profile.interests ||
-    profile.honors ||
-    profile.publications ||
-    profile.projects ||
-    profile.recommendations ||
-    profile.courses ||
-    profile.featured ||
-    profile.posts ||
-    profile.comments;
-
-  if (!hasAny) return null;
+  if (!hasAnyProfileContent(profile)) return null;
 
   return (
     <section>
       <div className="mb-3 flex items-center justify-between">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-          Structured profile
+          Parsed sections
         </h3>
-        <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-blue-800">
-          LinkedIn
+        <span className="text-[11px] text-slate-500">
+          Source-aligned view of each detected section
         </span>
       </div>
 
       <div className="space-y-3">
-        {/* Row 1 — Headline | Location */}
         {(profile.headline || profile.location) && (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <FactCard label="Headline" value={profile.headline} />
@@ -182,21 +316,18 @@ function ProfileDashboard({ profile }: { profile: ResumeProfile }) {
           </div>
         )}
 
-        {/* Row 2 — About (full width) */}
         {profile.about && (
           <SectionCard label="About" body={profile.about} accent="primary" />
         )}
 
-        {/* Row 3 — Experience (full width) */}
         {profile.experience && (
           <SectionCard
-            label="Experience"
+            label="Experience (raw)"
             body={profile.experience}
             accent="primary"
           />
         )}
 
-        {/* Row 4 — Education | Certifications */}
         {(profile.education || profile.certifications) && (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <SectionCard label="Education" body={profile.education} />
@@ -207,7 +338,6 @@ function ProfileDashboard({ profile }: { profile: ResumeProfile }) {
           </div>
         )}
 
-        {/* Row 5 — Skills | Languages */}
         {(profile.skills || profile.languages) && (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <SectionCard label="Skills" body={profile.skills} />
@@ -215,7 +345,6 @@ function ProfileDashboard({ profile }: { profile: ResumeProfile }) {
           </div>
         )}
 
-        {/* Row 6 — Volunteering | Interests */}
         {(profile.volunteering || profile.interests) && (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <SectionCard label="Volunteering" body={profile.volunteering} />
@@ -223,7 +352,6 @@ function ProfileDashboard({ profile }: { profile: ResumeProfile }) {
           </div>
         )}
 
-        {/* Extras (only render if present) — kept compact below the core grid */}
         {(profile.honors ||
           profile.publications ||
           profile.projects ||
@@ -235,15 +363,11 @@ function ProfileDashboard({ profile }: { profile: ResumeProfile }) {
             <SectionCard label="Publications" body={profile.publications} />
             <SectionCard label="Projects" body={profile.projects} />
             <SectionCard label="Courses" body={profile.courses} />
-            <SectionCard
-              label="Recommendations"
-              body={profile.recommendations}
-            />
+            <SectionCard label="Recommendations" body={profile.recommendations} />
             <SectionCard label="Featured" body={profile.featured} />
           </div>
         )}
 
-        {/* Row 7 — Posts | Comments (lower-confidence social context) */}
         {(profile.posts || profile.comments) && (
           <div>
             <div className="mb-1.5 mt-1 flex items-center gap-2">
@@ -265,6 +389,30 @@ function ProfileDashboard({ profile }: { profile: ResumeProfile }) {
 }
 
 // ---------- shared bits ----------
+
+function hasAnyProfileContent(p: ResumeProfile): boolean {
+  return Boolean(
+    p.headline ||
+      p.location ||
+      p.about ||
+      p.experience ||
+      p.experienceItems?.length ||
+      p.education ||
+      p.certifications ||
+      p.skills ||
+      p.languages ||
+      p.volunteering ||
+      p.interests ||
+      p.honors ||
+      p.publications ||
+      p.projects ||
+      p.recommendations ||
+      p.courses ||
+      p.featured ||
+      p.posts ||
+      p.comments,
+  );
+}
 
 function FactCard({ label, value }: { label: string; value?: string }) {
   if (!value) return <div className="hidden md:block" aria-hidden="true" />;
@@ -301,9 +449,7 @@ function SectionCard({
         "rounded-md border px-3 py-2.5 " +
         (muted
           ? "border-slate-200 bg-slate-50/60"
-          : accent === "primary"
-            ? "border-slate-200 bg-white"
-            : "border-slate-200 bg-white")
+          : "border-slate-200 bg-white")
       }
     >
       <div className="flex items-center justify-between">

@@ -3,13 +3,24 @@
 // Users can copy a full LinkedIn profile page as text and upload it. That dump
 // mixes useful candidate data with browser/page chrome. This module:
 //   1. detects LinkedIn-style TXT,
-//   2. strips obvious chrome,
+//   2. strips obvious chrome (nav, sales/talent/marketing solutions, footer
+//      legal, messaging overlays, repeated language list, copyright line, …),
 //   3. splits the remaining text into known profile sections,
-//   4. returns a structured payload alongside a cleaned, AI-friendly version.
+//   4. parses Experience into structured entries (dates / title / company /
+//      description),
+//   5. returns a structured payload alongside a cleaned, AI-friendly view.
 //
 // Parsing is deterministic and best-effort. It does not try to fully normalise
-// every LinkedIn variation — sections we can't confidently identify are left in
-// the raw text so nothing is lost.
+// every LinkedIn variation — sections we can't confidently identify are left
+// in the raw text so nothing is lost.
+
+export type ExperienceItem = {
+  dates?: string;
+  title?: string;
+  company?: string;
+  location?: string;
+  description?: string;
+};
 
 export type LinkedInProfile = {
   name?: string;
@@ -17,6 +28,7 @@ export type LinkedInProfile = {
   location?: string;
   about?: string;
   experience?: string;
+  experienceItems?: ExperienceItem[];
   education?: string;
   skills?: string;
   certifications?: string;
@@ -42,7 +54,7 @@ export type LinkedInParseResult = {
 };
 
 type SectionKey =
-  | keyof LinkedInProfile
+  | Exclude<keyof LinkedInProfile, "experienceItems">
   | "activity"; // activity is split into posts/comments after capture
 
 const SECTION_HEADERS: Array<{ key: SectionKey; pattern: RegExp }> = [
@@ -68,15 +80,21 @@ const SECTION_HEADERS: Array<{ key: SectionKey; pattern: RegExp }> = [
   },
   { key: "publications", pattern: /^publications$/i },
   { key: "projects", pattern: /^projects$/i },
-  { key: "recommendations", pattern: /^recommendations(\s+received|\s+given)?$/i },
+  {
+    key: "recommendations",
+    pattern: /^recommendations(\s+received|\s+given)?$/i,
+  },
   { key: "interests", pattern: /^interests$/i },
   { key: "courses", pattern: /^courses$/i },
 ];
 
-// Lines whose entire content (case-insensitive, whitespace-trimmed) equals one
-// of these is dropped. We keep this list intentionally narrow — too aggressive
-// and we lose real signal.
+// Lines whose entire content (case-insensitive, trimmed) equals one of these
+// are dropped on sight. This list is for chrome that should NEVER appear in
+// real candidate content. Things that *might* be candidate content (e.g.
+// "About" as a section header, language names like "English") stay out and
+// are handled by the footer cutoff or section parser instead.
 const NAV_JUNK = new Set<string>([
+  // page nav
   "skip to search",
   "skip to main content",
   "skip to content",
@@ -105,6 +123,8 @@ const NAV_JUNK = new Set<string>([
   "contact info",
   "open to",
   "open to work",
+
+  // expand/collapse + show controls
   "show all",
   "show less",
   "show more",
@@ -144,6 +164,76 @@ const NAV_JUNK = new Set<string>([
   "videos",
   "images",
   "all activity",
+
+  // LinkedIn product/footer chrome — these phrases never appear in real
+  // candidate profile content, so dropping them on sight is safe.
+  "linkedin",
+  "linkedin corporation",
+  "linkedin sales navigator",
+  "sales navigator",
+  "sales nav",
+  "linkedin recruiter",
+  "recruiter",
+  "recruiter lite",
+  "linkedin learning",
+  "linkedin business",
+  "linkedin talent solutions",
+  "talent solutions",
+  "talent insights",
+  "marketing solutions",
+  "sales solutions",
+  "linkedin marketing solutions",
+  "linkedin sales solutions",
+  "community guidelines",
+  "privacy & terms",
+  "privacy and terms",
+  "privacy policy",
+  "cookie policy",
+  "cookie settings",
+  "user agreement",
+  "ad choices",
+  "advertising",
+  "business services",
+  "small business",
+  "safety center",
+  "accessibility",
+  "help center",
+  "get the linkedin app",
+  "get the app",
+  "guest controls",
+  "manage preferences",
+  "account preferences",
+  "sign in",
+  "join now",
+  "sign in to view",
+  "join to view",
+
+  // messaging overlay
+  "compose message",
+  "compose",
+  "new message",
+  "new conversation",
+  "search messages",
+  "open messenger",
+  "active conversations",
+  "type a message…",
+  "type a message",
+  "press enter to send",
+  "press shift + enter to add a new line",
+  "select messages",
+  "filter conversations by",
+  "all messages",
+  "unread",
+  "important",
+  "minimize message",
+  "maximize message",
+  "close message",
+  "close messenger",
+  "minimize messaging",
+  "active now",
+  "now active",
+
+  // misc dividers
   "·",
   "•",
   "—",
@@ -174,6 +264,21 @@ const JUNK_PATTERNS: RegExp[] = [
   /^cancel$/i,
   /^remove$/i,
   /^promoted$/i,
+
+  // copyright / corporation lines
+  /^©\s*\d{4}\b/i,
+  /^linkedin corporation\s*©?\s*\d{0,4}$/i,
+  /^©?\s*\d{4}\s+linkedin( corporation)?$/i,
+
+  // messaging overlay counters
+  /^\d+\s+unread(\s+messages?)?$/i,
+  /^\d+\s+new\s+(message|notification)s?$/i,
+
+  // gating prompts
+  /^view\s+.+\s+full\s+profile$/i,
+  /^to view .+ profile/i,
+  /^sign in to view\b/i,
+  /^join to view\b/i,
 ];
 
 const LINKEDIN_DETECT_HINTS: RegExp[] = [
@@ -185,6 +290,87 @@ const LINKEDIN_DETECT_HINTS: RegExp[] = [
   /\bvolunteer experience\b/i,
 ];
 
+// Footer markers used to detect a footer cluster and slice everything from it
+// onwards. We deliberately KEEP these out of NAV_JUNK because some of them
+// (e.g. "About") are legitimate section headers and other (e.g. "Careers")
+// could appear inside content. The cutoff requires a dense cluster (≥3 hits
+// inside an 8-line window) before slicing, so single occurrences in real
+// content are preserved.
+const FOOTER_MARKERS = new Set<string>([
+  "about",
+  "accessibility",
+  "help center",
+  "privacy & terms",
+  "privacy and terms",
+  "privacy policy",
+  "cookie policy",
+  "cookie settings",
+  "user agreement",
+  "ad choices",
+  "advertising",
+  "business services",
+  "talent solutions",
+  "marketing solutions",
+  "sales solutions",
+  "talent insights",
+  "small business",
+  "safety center",
+  "community guidelines",
+  "careers",
+  "get the linkedin app",
+  "get the app",
+  "linkedin corporation",
+  "manage preferences",
+  "account preferences",
+  "guest controls",
+]);
+
+// LinkedIn footer language list. When a long contiguous run of these names
+// appears at the tail of the document it's the language switcher, not the
+// candidate's languages section (which by the time we read it is already
+// captured as profile.languages).
+const FOOTER_LANGUAGES = new Set<string>([
+  "arabic",
+  "chinese (simplified)",
+  "chinese (traditional)",
+  "czech",
+  "danish",
+  "dutch",
+  "english",
+  "french",
+  "german",
+  "greek",
+  "hindi",
+  "indonesian",
+  "italian",
+  "japanese",
+  "korean",
+  "malay",
+  "norwegian",
+  "polish",
+  "portuguese",
+  "romanian",
+  "russian",
+  "spanish",
+  "swedish",
+  "tagalog",
+  "thai",
+  "turkish",
+  "ukrainian",
+  "vietnamese",
+]);
+
+// Date range patterns for experience entries. Matches lines like:
+//   "Jan 2019 - Present"
+//   "January 2019 - January 2024"
+//   "2019 - 2024"
+//   "Jan 2019 - Present · 6 yrs"
+//   "Dec 2018 – Mar 2020"
+const DATE_LINE_RE =
+  /^\s*((?:[A-Za-z]{3,9}\.?\s+)?\d{4}|present|current)\s*[–—-]\s*((?:[A-Za-z]{3,9}\.?\s+)?\d{4}|present|current)\b/i;
+
+// ---------- public API ----------
+
 export function detectLinkedInText(args: {
   text: string;
   filename?: string;
@@ -195,7 +381,6 @@ export function detectLinkedInText(args: {
   let score = filenameHit;
   for (const re of LINKEDIN_DETECT_HINTS) if (re.test(args.text)) score += 1;
 
-  // Section headers count: standalone lines matching known section names
   const lines = args.text.split(/\r?\n/);
   let sectionHits = 0;
   for (const ln of lines) {
@@ -221,27 +406,30 @@ export function parseLinkedInText(args: {
 }): LinkedInParseResult {
   const { isLinkedIn, score } = detectLinkedInText(args);
 
-  // Always normalise + clean — even for non-LinkedIn TXT it's a no-op-ish,
-  // because the junk patterns are LinkedIn-specific.
   const lines = normaliseAndClean(args.text);
-
   const { headerLines, sections } = splitSections(lines);
   const profile: LinkedInProfile = {};
 
-  // ---- header block (name / headline / location) ----
+  // header block (name / headline / location)
   const head = pickHeaderFields(headerLines);
   if (head.name) profile.name = head.name;
   if (head.headline) profile.headline = head.headline;
   if (head.location) profile.location = head.location;
 
-  // ---- known sections ----
+  // known sections
   for (const [key, body] of sections.entries()) {
     if (key === "activity") continue;
     const trimmed = body.trim();
     if (trimmed) (profile as Record<string, string>)[key] = trimmed;
   }
 
-  // ---- activity → posts / comments ----
+  // experience → structured items
+  if (profile.experience) {
+    const items = parseExperienceItems(profile.experience);
+    if (items.length) profile.experienceItems = items;
+  }
+
+  // activity → posts / comments
   const activity = sections.get("activity");
   if (activity && activity.trim()) {
     const split = splitActivity(activity);
@@ -249,7 +437,6 @@ export function parseLinkedInText(args: {
     if (split.comments) profile.comments = split.comments;
   }
 
-  // Build cleaned reconstruction for AI / preview.
   const cleanedText = reconstructCleanedText(profile, lines.join("\n"));
 
   const warnings: string[] = [];
@@ -268,19 +455,73 @@ export function parseLinkedInText(args: {
   };
 }
 
-// ---------- helpers ----------
+// Build a scoring-prioritised text view: core profile sections first, with
+// posts/comments appended at the end and clearly labelled as social context.
+// Used by the scoring orchestrator so engagement noise can't dominate.
+export function buildScoringText(profile: LinkedInProfile): string {
+  const parts: string[] = [];
+  if (profile.headline) parts.push(`Headline: ${profile.headline}`);
+  if (profile.location) parts.push(`Location: ${profile.location}`);
+  if (profile.about) parts.push(`\nAbout:\n${profile.about}`);
+  if (profile.experienceItems?.length) {
+    parts.push(`\nExperience:\n${formatExperienceItems(profile.experienceItems)}`);
+  } else if (profile.experience) {
+    parts.push(`\nExperience:\n${profile.experience}`);
+  }
+  const core: Array<[string, keyof LinkedInProfile]> = [
+    ["Education", "education"],
+    ["Skills", "skills"],
+    ["Licenses & certifications", "certifications"],
+    ["Languages", "languages"],
+    ["Volunteering", "volunteering"],
+    ["Honors & awards", "honors"],
+    ["Publications", "publications"],
+    ["Projects", "projects"],
+    ["Courses", "courses"],
+  ];
+  for (const [label, key] of core) {
+    const v = profile[key];
+    if (typeof v === "string" && v) parts.push(`\n${label}:\n${v}`);
+  }
+  const POSTS_CAP = 2000;
+  const COMMENTS_CAP = 1000;
+  if (profile.posts) {
+    parts.push(
+      `\n[Social context — LinkedIn posts. Lower confidence; do NOT use as primary qualification evidence.]\n${profile.posts.slice(0, POSTS_CAP)}`,
+    );
+  }
+  if (profile.comments) {
+    parts.push(
+      `\n[Social context — LinkedIn comments. Lower confidence; do NOT use as primary qualification evidence.]\n${profile.comments.slice(0, COMMENTS_CAP)}`,
+    );
+  }
+  return parts.join("\n").trim();
+}
+
+// ---------- cleanup ----------
 
 function normaliseAndClean(input: string): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  let prev = "";
-  const lines = input
+  // Step 1 — normalise whitespace; KEEP raw lines (no junk filtering yet) so
+  // the footer cutoff can see chrome clusters intact.
+  const initial = input
     .replace(/\r\n/g, "\n")
-    .replace(/ /g, " ")
-    .split("\n");
+    .replace(/ /g, " ")
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim());
 
-  for (const rawLine of lines) {
-    const line = rawLine.replace(/\s+/g, " ").trim();
+  // Step 2 — locate footer cutoff and slice. Two signals:
+  //  (a) cluster of FOOTER_MARKERS (≥3 hits in 8 lines), or
+  //  (b) trailing language-switcher list (≥4 known languages in 10 lines).
+  const cutoff = detectFooterCutoff(initial);
+  const trimmed = cutoff != null ? initial.slice(0, cutoff) : initial;
+
+  // Step 3 — per-line junk drop + adjacent-duplicate collapse. We deliberately
+  // do NOT do global de-duplication: a recurring company line like "ABC
+  // Legal Services · Full-time" appears legitimately in multiple Experience
+  // entries, and dropping all but the first would misalign the entry parser.
+  const out: string[] = [];
+  let prev = "";
+  for (const line of trimmed) {
     if (!line) {
       if (prev !== "") out.push("");
       prev = "";
@@ -289,21 +530,48 @@ function normaliseAndClean(input: string): string[] {
     const lower = line.toLowerCase();
     if (NAV_JUNK.has(lower)) continue;
     if (JUNK_PATTERNS.some((re) => re.test(line))) continue;
-    // Drop adjacent duplicate lines (LinkedIn often shows collapsed +
-    // expanded twins of the same paragraph).
     if (line === prev) continue;
-    // Drop lines we've already emitted within a short window — LinkedIn pages
-    // repeat names / titles many times in chrome. We use a cheap "seen"
-    // set keyed on the lowercased line; this is a slight over-trim but
-    // generally fine for TXT captures used as resume context.
-    const key = lower;
-    if (seen.has(key) && line.length < 80) continue;
-    seen.add(key);
     out.push(line);
     prev = line;
   }
+  while (out.length && !out[out.length - 1]) out.pop();
   return out;
 }
+
+function detectFooterCutoff(lines: string[]): number | null {
+  // (a) cluster of footer markers
+  for (let i = 0; i < lines.length; i++) {
+    const lower = lines[i].toLowerCase();
+    if (!FOOTER_MARKERS.has(lower)) continue;
+    let hits = 0;
+    for (let j = i; j < Math.min(i + 8, lines.length); j++) {
+      const l = lines[j].toLowerCase();
+      if (
+        FOOTER_MARKERS.has(l) ||
+        /^©\s*\d{4}/.test(l) ||
+        /^\d{4}\s+linkedin/i.test(l) ||
+        /^linkedin corporation/i.test(l)
+      ) {
+        hits += 1;
+      }
+    }
+    if (hits >= 3) return i;
+  }
+  // (b) trailing language switcher
+  for (let i = 0; i < lines.length; i++) {
+    const lower = lines[i].toLowerCase();
+    if (!FOOTER_LANGUAGES.has(lower)) continue;
+    let hits = 0;
+    for (let j = i; j < Math.min(i + 12, lines.length); j++) {
+      const l = lines[j].toLowerCase();
+      if (FOOTER_LANGUAGES.has(l)) hits += 1;
+    }
+    if (hits >= 4) return i;
+  }
+  return null;
+}
+
+// ---------- section split ----------
 
 function splitSections(lines: string[]): {
   headerLines: string[];
@@ -342,6 +610,8 @@ function splitSections(lines: string[]): {
   return { headerLines, sections };
 }
 
+// ---------- header (name / headline / location) ----------
+
 function pickHeaderFields(lines: string[]): {
   name?: string;
   headline?: string;
@@ -365,7 +635,6 @@ function pickHeaderFields(lines: string[]): {
       if (next1 && !looksLikeLocation(next1) && !looksLikeName(next1)) {
         headline = next1;
       }
-      // Location is usually 1-3 lines below the name.
       for (const c of [next1, next2, next3]) {
         if (c && looksLikeLocation(c)) {
           location = c;
@@ -382,8 +651,6 @@ function pickHeaderFields(lines: string[]): {
   return { name, headline, location };
 }
 
-// Strip trailing chrome like "· Contact info" / "| Contact info" / "•
-// Connections" from header lines so location detection sees clean text.
 function stripHeaderSuffixes(s: string): string {
   return s
     .replace(/\s*[·•|]\s*contact info\s*$/i, "")
@@ -395,7 +662,6 @@ function looksLikeName(s: string): boolean {
   if (!s) return false;
   if (s.length > 80) return false;
   if (/[@\d]/.test(s)) return false;
-  // 2-5 words, mostly capitalised.
   const words = s.split(/\s+/);
   if (words.length < 2 || words.length > 5) return false;
   const capWords = words.filter((w) => /^[A-Z][\p{L}'’.\-]+/u.test(w));
@@ -405,15 +671,105 @@ function looksLikeName(s: string): boolean {
 function looksLikeLocation(s: string): boolean {
   if (!s) return false;
   if (s.length > 100) return false;
-  // Common formats: "City, State", "City, Country", "Greater <City> Area",
-  // "Remote", "<City>, <State>, <Country>". Require at least one comma OR
-  // an "Area" keyword.
   if (/area$/i.test(s) && /\b(greater|metropolitan|metro|bay|region)\b/i.test(s)) {
     return true;
   }
   if (s.split(",").length >= 2 && s.length < 80) return true;
   return false;
 }
+
+// ---------- experience parser ----------
+
+export function parseExperienceItems(body: string): ExperienceItem[] {
+  const lines = body
+    .split(/\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const dateIdx: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (DATE_LINE_RE.test(lines[i])) dateIdx.push(i);
+  }
+  if (!dateIdx.length) return [];
+
+  const items: ExperienceItem[] = [];
+  for (let k = 0; k < dateIdx.length; k++) {
+    const di = dateIdx[k];
+    const prevDi = k > 0 ? dateIdx[k - 1] : -1;
+    const nextDi = dateIdx[k + 1] ?? lines.length;
+
+    const item: ExperienceItem = {};
+
+    // dates: drop "· N yrs" duration suffix
+    item.dates = stripDotSuffix(lines[di]);
+
+    // company at di-1 (drop "· Full-time" / "· Part-time" / "· Contract")
+    if (di - 1 > prevDi) {
+      const ln = lines[di - 1];
+      if (ln && !DATE_LINE_RE.test(ln)) {
+        item.company = stripDotSuffix(ln);
+      }
+    }
+    // title at di-2
+    if (di - 2 > prevDi) {
+      const ln = lines[di - 2];
+      if (ln && !DATE_LINE_RE.test(ln)) {
+        item.title = ln;
+      }
+    }
+
+    // description: di+1 .. (nextDi-3) [next entry occupies title/company/dates]
+    let descStart = di + 1;
+    let descEnd =
+      nextDi === lines.length ? lines.length - 1 : nextDi - 3;
+    if (descStart <= descEnd && looksLikeJobLocation(lines[descStart])) {
+      item.location = lines[descStart];
+      descStart += 1;
+    }
+    if (descEnd >= descStart) {
+      const desc = lines.slice(descStart, descEnd + 1).join("\n").trim();
+      if (desc) item.description = desc;
+    }
+
+    items.push(item);
+  }
+
+  return items;
+}
+
+function stripDotSuffix(s: string): string {
+  // LinkedIn separates with " · " — drop the suffix that follows.
+  const cut = s.split(/\s+·\s+/);
+  return cut[0].trim();
+}
+
+function looksLikeJobLocation(s: string): boolean {
+  if (!s) return false;
+  if (s.length > 100) return false;
+  if (/\b(remote|on[\- ]site|hybrid|onsite)\b/i.test(s)) return true;
+  const commas = (s.match(/,/g) || []).length;
+  if (commas >= 1 && commas <= 3 && s.length < 80) return true;
+  return false;
+}
+
+export function formatExperienceItems(items: ExperienceItem[]): string {
+  // Render each entry in dates → title → company → description order, blank
+  // line between entries. Used by both the cleaned-text reconstruction and
+  // the scoring text builder.
+  return items
+    .map((it) => {
+      const out: string[] = [];
+      if (it.dates) out.push(it.dates);
+      if (it.title) out.push(it.title);
+      if (it.company) out.push(it.company);
+      if (it.location) out.push(it.location);
+      if (it.description) out.push("\n" + it.description);
+      return out.join("\n");
+    })
+    .join("\n\n");
+}
+
+// ---------- activity ----------
 
 function splitActivity(activity: string): {
   posts: string;
@@ -435,11 +791,17 @@ function splitActivity(activity: string): {
   };
 
   for (const ln of lines) {
-    if (/(posted this|reposted this|reposted by|shared this|liked this|loved this|celebrates? this|reacted to this)/i.test(ln)) {
+    if (
+      /(posted this|reposted this|reposted by|shared this|liked this|loved this|celebrates? this|reacted to this)/i.test(
+        ln,
+      )
+    ) {
       flush();
       bucket = "post";
       buffer.push(ln);
-    } else if (/(commented on this|replied to (a|this) (comment|post))/i.test(ln)) {
+    } else if (
+      /(commented on this|replied to (a|this) (comment|post))/i.test(ln)
+    ) {
       flush();
       bucket = "comment";
       buffer.push(ln);
@@ -461,6 +823,8 @@ function splitActivity(activity: string): {
   };
 }
 
+// ---------- cleaned reconstruction ----------
+
 function reconstructCleanedText(
   profile: LinkedInProfile,
   fallback: string,
@@ -469,9 +833,13 @@ function reconstructCleanedText(
   if (profile.name) parts.push(profile.name);
   if (profile.headline) parts.push(profile.headline);
   if (profile.location) parts.push(profile.location);
+  if (profile.about) parts.push(`\nAbout:\n${profile.about}`);
+  if (profile.experienceItems?.length) {
+    parts.push(`\nExperience:\n${formatExperienceItems(profile.experienceItems)}`);
+  } else if (profile.experience) {
+    parts.push(`\nExperience:\n${profile.experience}`);
+  }
   const sectionOrder: Array<[string, keyof LinkedInProfile]> = [
-    ["About", "about"],
-    ["Experience", "experience"],
     ["Education", "education"],
     ["Skills", "skills"],
     ["Licenses & certifications", "certifications"],
@@ -487,55 +855,15 @@ function reconstructCleanedText(
   ];
   for (const [label, key] of sectionOrder) {
     const v = profile[key];
-    if (v) parts.push(`\n${label}:\n${v}`);
+    if (typeof v === "string" && v) parts.push(`\n${label}:\n${v}`);
   }
-  if (profile.posts) parts.push(`\nActivity — posts (lower-confidence):\n${profile.posts}`);
+  if (profile.posts)
+    parts.push(`\nActivity — posts (lower-confidence):\n${profile.posts}`);
   if (profile.comments)
-    parts.push(`\nActivity — comments (lower-confidence):\n${profile.comments}`);
+    parts.push(
+      `\nActivity — comments (lower-confidence):\n${profile.comments}`,
+    );
 
   const reconstructed = parts.join("\n").trim();
-  // If our parser failed to find anything meaningful, fall back to the cleaned
-  // raw text so we don't strand the AI with an empty payload.
   return reconstructed.length > 200 ? reconstructed : fallback.trim();
-}
-
-// Build a scoring-prioritised text view: core profile sections first, with
-// posts/comments appended at the end and clearly labelled as social context.
-// Used by the scoring orchestrator so engagement noise can't dominate.
-export function buildScoringText(profile: LinkedInProfile): string {
-  const parts: string[] = [];
-  if (profile.headline) parts.push(`Headline: ${profile.headline}`);
-  if (profile.location) parts.push(`Location: ${profile.location}`);
-  const core: Array<[string, keyof LinkedInProfile]> = [
-    ["About", "about"],
-    ["Experience", "experience"],
-    ["Education", "education"],
-    ["Skills", "skills"],
-    ["Licenses & certifications", "certifications"],
-    ["Languages", "languages"],
-    ["Volunteering", "volunteering"],
-    ["Honors & awards", "honors"],
-    ["Publications", "publications"],
-    ["Projects", "projects"],
-    ["Courses", "courses"],
-  ];
-  for (const [label, key] of core) {
-    const v = profile[key];
-    if (v) parts.push(`\n${label}:\n${v}`);
-  }
-  // Social context: capped + labelled. The prompt is also told to weight this
-  // lower than core resume signal.
-  const POSTS_CAP = 2000;
-  const COMMENTS_CAP = 1000;
-  if (profile.posts) {
-    parts.push(
-      `\n[Social context — LinkedIn posts. Lower confidence; do NOT use as primary qualification evidence.]\n${profile.posts.slice(0, POSTS_CAP)}`,
-    );
-  }
-  if (profile.comments) {
-    parts.push(
-      `\n[Social context — LinkedIn comments. Lower confidence; do NOT use as primary qualification evidence.]\n${profile.comments.slice(0, COMMENTS_CAP)}`,
-    );
-  }
-  return parts.join("\n").trim();
 }
