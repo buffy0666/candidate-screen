@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db/client";
@@ -7,9 +7,12 @@ import {
   candidates,
   jobDescriptions,
   accountCandidates,
+  importBatchCandidates,
+  resumes,
 } from "@/lib/db/schema";
 import { requireSession, requireAccountAccess } from "@/lib/auth/context";
 import { Nav } from "@/components/Nav";
+import { AssessmentRefreshPanel } from "@/components/AssessmentRefreshPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +22,16 @@ const LABEL_CLASS: Record<string, string> = {
   fair: "bg-amber-100 text-amber-800",
   poor: "bg-red-100 text-red-800",
 };
+
+function formatDateTime(d: Date | null | undefined) {
+  if (!d) return null;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(d);
+}
 
 export default async function AccountAssessmentsForJob({
   params,
@@ -46,13 +59,61 @@ export default async function AccountAssessmentsForJob({
     .limit(1);
   if (!jd) notFound();
 
+  const scopedCandidates = importId
+    ? await db
+        .select({
+          candidateId: accountCandidates.candidateId,
+          candidateUpdatedAt: candidates.updatedAt,
+          accountCandidateUpdatedAt: accountCandidates.updatedAt,
+        })
+        .from(importBatchCandidates)
+        .innerJoin(
+          accountCandidates,
+          eq(importBatchCandidates.accountCandidateId, accountCandidates.id),
+        )
+        .innerJoin(candidates, eq(accountCandidates.candidateId, candidates.id))
+        .where(
+          and(
+            eq(importBatchCandidates.importBatchId, importId),
+            eq(accountCandidates.accountId, accountId),
+          ),
+        )
+    : await db
+        .select({
+          candidateId: accountCandidates.candidateId,
+          candidateUpdatedAt: candidates.updatedAt,
+          accountCandidateUpdatedAt: accountCandidates.updatedAt,
+        })
+        .from(accountCandidates)
+        .innerJoin(candidates, eq(accountCandidates.candidateId, candidates.id))
+        .where(eq(accountCandidates.accountId, accountId));
+
+  const scopedCandidateIds = Array.from(
+    new Set(scopedCandidates.map((row) => row.candidateId)),
+  );
+
+  const latestResumeRows = scopedCandidateIds.length
+    ? await db
+        .select({
+          candidateId: resumes.candidateId,
+          latestResumeUpdatedAt: sql<Date | null>`max(${resumes.updatedAt})`,
+        })
+        .from(resumes)
+        .where(inArray(resumes.candidateId, scopedCandidateIds))
+        .groupBy(resumes.candidateId)
+    : [];
+
+  const latestResumeByCandidate = new Map(
+    latestResumeRows.map((row) => [row.candidateId, row.latestResumeUpdatedAt]),
+  );
+
   const conditions = [
     eq(assessments.jobDescriptionId, jdId),
     eq(assessments.accountId, accountId),
   ];
   if (importId) conditions.push(eq(assessments.importBatchId, importId));
 
-  const rows = await db
+  const allAssessmentRows = await db
     .select({
       a: assessments,
       candidate: candidates,
@@ -68,7 +129,54 @@ export default async function AccountAssessmentsForJob({
       ),
     )
     .where(and(...conditions))
-    .orderBy(desc(assessments.score));
+    .orderBy(desc(assessments.updatedAt), desc(assessments.score));
+
+  const latestAssessmentByCandidate = new Map<
+    string,
+    (typeof allAssessmentRows)[number]
+  >();
+  for (const row of allAssessmentRows) {
+    if (!latestAssessmentByCandidate.has(row.candidate.id)) {
+      latestAssessmentByCandidate.set(row.candidate.id, row);
+    }
+  }
+
+  const rows = Array.from(latestAssessmentByCandidate.values()).sort(
+    (left, right) => Number(right.a.score ?? 0) - Number(left.a.score ?? 0),
+  );
+
+  const staleCandidateIds = new Set<string>();
+  let missingAssessmentCount = 0;
+
+  for (const candidateRow of scopedCandidates) {
+    const latestAssessment = latestAssessmentByCandidate.get(
+      candidateRow.candidateId,
+    );
+    if (!latestAssessment) {
+      missingAssessmentCount += 1;
+      continue;
+    }
+
+    const latestResumeUpdatedAt = latestResumeByCandidate.get(
+      candidateRow.candidateId,
+    );
+    const latestSourceUpdatedAt = new Date(
+      Math.max(
+        candidateRow.candidateUpdatedAt.getTime(),
+        candidateRow.accountCandidateUpdatedAt.getTime(),
+        latestResumeUpdatedAt?.getTime() ?? 0,
+      ),
+    );
+
+    if (latestSourceUpdatedAt.getTime() > latestAssessment.a.updatedAt.getTime()) {
+      staleCandidateIds.add(candidateRow.candidateId);
+    }
+  }
+
+  const lastRunAt = rows.reduce<Date | null>((latest, row) => {
+    if (!latest || row.a.updatedAt > latest) return row.a.updatedAt;
+    return latest;
+  }, null);
 
   return (
     <>
@@ -100,6 +208,19 @@ export default async function AccountAssessmentsForJob({
             </Link>
           </div>
         )}
+        <div className="mt-6">
+          <AssessmentRefreshPanel
+            accountId={accountId}
+            jobDescriptionId={jd.id}
+            importBatchId={importId}
+            candidateIds={importId ? scopedCandidateIds : undefined}
+            candidateCount={scopedCandidateIds.length}
+            assessedCount={rows.length}
+            staleCount={staleCandidateIds.size}
+            missingCount={missingAssessmentCount}
+            lastRunLabel={formatDateTime(lastRunAt)}
+          />
+        </div>
         <div className="mt-6 space-y-3">
           {rows.map(({ a, candidate, acId }) => (
             <div key={a.id} className="rounded-lg border bg-white p-4">
@@ -120,6 +241,11 @@ export default async function AccountAssessmentsForJob({
                   <div className="text-sm text-slate-500">
                     {candidate.currentTitle ?? "—"} · {candidate.location ?? "—"}
                   </div>
+                  {staleCandidateIds.has(candidate.id) && (
+                    <div className="mt-2 inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-amber-800">
+                      New candidate data available
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center gap-3">
                   <span
