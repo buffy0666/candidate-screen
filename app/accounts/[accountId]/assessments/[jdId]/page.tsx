@@ -23,14 +23,26 @@ const LABEL_CLASS: Record<string, string> = {
   poor: "bg-red-100 text-red-800",
 };
 
-function formatDateTime(d: Date | null | undefined) {
-  if (!d) return null;
+function toDate(value: Date | string | null | undefined) {
+  if (!value) return null;
+  return value instanceof Date ? value : new Date(value);
+}
+
+function toTimestamp(value: Date | string | null | undefined) {
+  const date = toDate(value);
+  const time = date?.getTime() ?? Number.NaN;
+  return Number.isFinite(time) ? time : 0;
+}
+
+function formatDateTime(d: Date | string | null | undefined) {
+  const date = toDate(d);
+  if (!date) return null;
   return new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
-  }).format(d);
+  }).format(date);
 }
 
 export default async function AccountAssessmentsForJob({
@@ -160,22 +172,21 @@ export default async function AccountAssessmentsForJob({
     const latestResumeUpdatedAt = latestResumeByCandidate.get(
       candidateRow.candidateId,
     );
-    const latestSourceUpdatedAt = new Date(
-      Math.max(
-        candidateRow.candidateUpdatedAt.getTime(),
-        candidateRow.accountCandidateUpdatedAt.getTime(),
-        latestResumeUpdatedAt?.getTime() ?? 0,
-      ),
+    const latestSourceTimestamp = Math.max(
+      toTimestamp(candidateRow.candidateUpdatedAt),
+      toTimestamp(candidateRow.accountCandidateUpdatedAt),
+      toTimestamp(latestResumeUpdatedAt),
     );
 
-    if (latestSourceUpdatedAt.getTime() > latestAssessment.a.updatedAt.getTime()) {
+    if (latestSourceTimestamp > toTimestamp(latestAssessment.a.updatedAt)) {
       staleCandidateIds.add(candidateRow.candidateId);
     }
   }
 
-  const lastRunAt = rows.reduce<Date | null>((latest, row) => {
-    if (!latest || row.a.updatedAt > latest) return row.a.updatedAt;
-    return latest;
+  const lastRunAt = rows.reduce<Date | string | null>((latest, row) => {
+    return toTimestamp(row.a.updatedAt) > toTimestamp(latest)
+      ? row.a.updatedAt
+      : latest;
   }, null);
 
   return (
