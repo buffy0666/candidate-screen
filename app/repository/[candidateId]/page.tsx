@@ -112,15 +112,40 @@ export default async function CanonicalCandidate({
           <div className="mt-1 text-sm text-slate-600">
             {c.currentTitle ?? "—"} · {c.location ?? "—"}
           </div>
-          <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
-            <dt className="text-slate-500">Email</dt>
-            <dd>{c.email ?? "—"}</dd>
-            <dt className="text-slate-500">Phone</dt>
-            <dd>{c.phone ?? "—"}</dd>
-            <dt className="text-slate-500">LinkedIn</dt>
-            <dd>{c.linkedinUrl ?? "—"}</dd>
-            <dt className="text-slate-500">Years experience</dt>
-            <dd>{c.yearsExperience ?? "—"}</dd>
+          <dl className="mt-4 grid grid-cols-4 gap-x-6 gap-y-2 text-sm">
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-slate-500">Email</dt>
+              <dd className="mt-0.5">{c.email ?? "—"}</dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-slate-500">Phone</dt>
+              <dd className="mt-0.5">{c.phone ?? "—"}</dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-xs uppercase tracking-wide text-slate-500">LinkedIn</dt>
+              <dd className="mt-0.5 truncate">
+                {c.linkedinUrl ? (
+                  <a
+                    href={c.linkedinUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-700 hover:underline"
+                  >
+                    {c.linkedinUrl
+                      .replace(/^https?:\/\//, "")
+                      .replace(/\/$/, "")}
+                  </a>
+                ) : (
+                  "—"
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-slate-500">
+                Years experience
+              </dt>
+              <dd className="mt-0.5">{c.yearsExperience ?? "—"}</dd>
+            </div>
           </dl>
           {c.notes && (
             <p className="mt-3 whitespace-pre-wrap text-sm text-slate-700">
@@ -192,6 +217,7 @@ export default async function CanonicalCandidate({
         <section className="rounded-lg border bg-white p-4">
           <h2 className="font-medium">Resumes ({resumeRows.length})</h2>
           <ResumeCards
+            relevantAnchor={c.currentTitle}
             resumes={resumeRows.map((r) => ({
               id: r.id,
               originalFilename: r.originalFilename,

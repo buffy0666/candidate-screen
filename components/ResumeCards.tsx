@@ -2,6 +2,11 @@
 
 import { useState } from "react";
 import type { ResumeProfile, ResumeExperienceItem } from "@/lib/db/schema";
+import {
+  formatYears,
+  relevantWorkMonths,
+  totalWorkMonths,
+} from "@/lib/parsing/experience-stats";
 
 export type ResumeCardData = {
   id: string;
@@ -16,20 +21,35 @@ export type ResumeCardData = {
   extractedText: string | null;
 };
 
-export function ResumeCards({ resumes }: { resumes: ResumeCardData[] }) {
+export function ResumeCards({
+  resumes,
+  relevantAnchor,
+}: {
+  resumes: ResumeCardData[];
+  // Title used to filter "relevant experience" — usually the candidate's
+  // current title or the role they're being assessed against. When omitted
+  // we fall back to the parsed headline / most-recent role.
+  relevantAnchor?: string | null;
+}) {
   if (!resumes.length) {
     return <p className="text-sm text-slate-500">No resume uploaded yet.</p>;
   }
   return (
     <div className="mt-3 space-y-4">
       {resumes.map((r) => (
-        <ResumeCard key={r.id} resume={r} />
+        <ResumeCard key={r.id} resume={r} relevantAnchor={relevantAnchor} />
       ))}
     </div>
   );
 }
 
-function ResumeCard({ resume }: { resume: ResumeCardData }) {
+function ResumeCard({
+  resume,
+  relevantAnchor,
+}: {
+  resume: ResumeCardData;
+  relevantAnchor?: string | null;
+}) {
   const profile = resume.profile;
   const isLinkedIn = resume.sourceKind === "linkedin_text";
   const hasGeneratedResume = isLinkedIn && profile && hasAnyProfileContent(profile);
@@ -60,7 +80,12 @@ function ResumeCard({ resume }: { resume: ResumeCardData }) {
 
       <div className="space-y-6 p-4">
         {/* ---- Generated resume / normalized profile ---- */}
-        {hasGeneratedResume && profile && <GeneratedResume profile={profile} />}
+        {hasGeneratedResume && profile && (
+          <GeneratedResume
+            profile={profile}
+            relevantAnchor={relevantAnchor ?? null}
+          />
+        )}
 
         {/* ---- Source-text tabs (Cleaned default, Raw secondary) ---- */}
         <SourceTextTabs cleaned={resume.extractedText} raw={resume.rawText} />
@@ -74,7 +99,25 @@ function ResumeCard({ resume }: { resume: ResumeCardData }) {
 
 // ---------- Generated Resume ----------
 
-function GeneratedResume({ profile }: { profile: ResumeProfile }) {
+function GeneratedResume({
+  profile,
+  relevantAnchor,
+}: {
+  profile: ResumeProfile;
+  relevantAnchor: string | null;
+}) {
+  // Anchor used for "relevant experience" — prefer an explicit caller-supplied
+  // anchor (candidate's current title / target role), then the profile
+  // headline, then the most-recent parsed role title.
+  const anchor =
+    relevantAnchor ||
+    profile.headline ||
+    profile.experienceItems?.[0]?.title ||
+    null;
+
+  const totalMonths = totalWorkMonths(profile.experienceItems);
+  const relevantMonths = relevantWorkMonths(profile.experienceItems, anchor);
+
   return (
     <section className="rounded-lg border border-slate-200 bg-gradient-to-b from-white to-slate-50/50 p-6 shadow-sm">
       <div className="mb-3 flex items-center justify-between">
@@ -104,16 +147,28 @@ function GeneratedResume({ profile }: { profile: ResumeProfile }) {
         </p>
       )}
 
-      {/* ---- Education | Certifications (directly under header) ---- */}
-      <ResumeRowPair
-        left={{ label: "Education", body: profile.education }}
-        right={{
-          label: "Licenses & certifications",
-          body: profile.certifications,
-        }}
-      />
+      {/* ---- Calculated metrics ---- */}
+      {(totalMonths != null || relevantMonths != null) && (
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <MetricCard
+            label="Years of work experience"
+            value={formatYears(totalMonths)}
+            caption="Inferred from parsed role dates (overlapping roles merged)."
+          />
+          <MetricCard
+            label="Years of relevant experience"
+            value={formatYears(relevantMonths)}
+            caption={
+              anchor
+                ? `Roles whose title overlaps with “${anchor}”.`
+                : "No anchor title available — relevant filter not applied."
+            }
+            muted={relevantMonths == null}
+          />
+        </div>
+      )}
 
-      {/* ---- About ---- */}
+      {/* ---- About (now directly under header / metrics) ---- */}
       {profile.about && (
         <ResumeBlock label="About">
           <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
@@ -121,6 +176,15 @@ function GeneratedResume({ profile }: { profile: ResumeProfile }) {
           </p>
         </ResumeBlock>
       )}
+
+      {/* ---- Education | Certifications (kept clearly separate) ---- */}
+      <ResumeRowPair
+        left={{ label: "Education", body: profile.education }}
+        right={{
+          label: "Licenses & certifications",
+          body: profile.certifications,
+        }}
+      />
 
       {/* ---- Experience ---- */}
       {(profile.experienceItems?.length ?? 0) > 0 && (
@@ -152,6 +216,40 @@ function GeneratedResume({ profile }: { profile: ResumeProfile }) {
         right={{ label: "Interests", body: profile.interests }}
       />
     </section>
+  );
+}
+
+function MetricCard({
+  label,
+  value,
+  caption,
+  muted,
+}: {
+  label: string;
+  value: string;
+  caption?: string;
+  muted?: boolean;
+}) {
+  return (
+    <div
+      className={
+        "rounded-lg border bg-white px-4 py-3 " +
+        (muted ? "border-slate-200" : "border-slate-200 shadow-sm")
+      }
+    >
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+        {label}
+      </div>
+      <div
+        className={
+          "mt-1 text-2xl font-semibold tabular-nums " +
+          (muted ? "text-slate-400" : "text-slate-900")
+        }
+      >
+        {value}
+      </div>
+      {caption && <p className="mt-1 text-[11px] text-slate-500">{caption}</p>}
+    </div>
   );
 }
 

@@ -66,7 +66,7 @@ const SECTION_HEADERS: Array<{ key: SectionKey; pattern: RegExp }> = [
   {
     key: "certifications",
     pattern:
-      /^(licenses\s*&\s*certifications|licenses\s+and\s+certifications|certifications|licenses)$/i,
+      /^(licenses\s*&\s*certifications|licenses\s+and\s+certifications|certifications|licenses|accreditations|credentials)(\s*[·•|]\s*\d+)?$/i,
   },
   {
     key: "volunteering",
@@ -429,6 +429,21 @@ export function parseLinkedInText(args: {
     if (items.length) profile.experienceItems = items;
   }
 
+  // certifications spillover. LinkedIn TXT exports occasionally drop the
+  // "Licenses & certifications" header (or wrap it with extra text we don't
+  // match), in which case cert blocks land under Education. Move them out
+  // when we can identify them by content (CEDS / RCA / PMP / ACEDS / CIPP /
+  // "Certified" / "Issued" / "License" / accreditation tokens).
+  if (profile.education) {
+    const split = partitionEducationAndCerts(profile.education);
+    if (split.certifications) {
+      profile.education = split.education || undefined;
+      profile.certifications = profile.certifications
+        ? `${profile.certifications}\n\n${split.certifications}`
+        : split.certifications;
+    }
+  }
+
   // activity → posts / comments
   const activity = sections.get("activity");
   if (activity && activity.trim()) {
@@ -767,6 +782,130 @@ export function formatExperienceItems(items: ExperienceItem[]): string {
       return out.join("\n");
     })
     .join("\n\n");
+}
+
+// ---------- certifications spillover ----------
+
+// Tokens that signal a certification/license/accreditation entry. Kept fairly
+// inclusive but each token is reasonably specific — we don't trip on the word
+// "license" appearing in arbitrary education content because plain "license"
+// in an education block is uncommon.
+const CERT_TOKENS: RegExp[] = [
+  /\bceds\b/i,
+  /\bce-?ds\b/i,
+  /\baceds\b/i,
+  /\brca\b/i,
+  /\brelativity\s+(certified|expert|master|administrator|specialist)\b/i,
+  /\bpmp\b/i,
+  /\bcissp\b/i,
+  /\bcism\b/i,
+  /\bcomp\s*tia\b/i,
+  /\bcipp(?:\s*\/\s*[a-z]+)?\b/i,
+  /\bcipm\b/i,
+  /\bcipt\b/i,
+  /\baws\s+certified\b/i,
+  /\bgcp\s+certified\b/i,
+  /\bazure\s+certified\b/i,
+  /\bgoogle\s+cloud\s+certified\b/i,
+  /\bcertified\b/i,
+  /\bcertification\b/i,
+  /\baccreditation\b/i,
+  /\baccredited\b/i,
+  /\blicense(?:s|d)?\b/i,
+  /\bcredential(?:s)?\b/i,
+  /\bissued\s+(?:by\s+)?[A-Za-z0-9]/,
+  /\bsix\s+sigma\b/i,
+  /\bitil\b/i,
+  /\bscrum\s+(master|certified)\b/i,
+];
+
+// Tokens that confirm an entry is education (degree / school markers) — used
+// as a tie-breaker when both education and cert tokens coexist.
+const EDU_TOKENS: RegExp[] = [
+  /\bbachelor(?:'?s)?\b/i,
+  /\bmaster(?:'?s)?\b/i,
+  /\bdoctor(?:ate)?\b/i,
+  /\bph\.?d\.?\b/i,
+  /\bm\.?b\.?a\.?\b/i,
+  /\bj\.?d\.?\b/i,
+  /\bb\.?(?:a|s|sc|eng)\b\.?/i,
+  /\bm\.?(?:a|s|sc|eng)\b\.?/i,
+  /\buniversity\b/i,
+  /\bcollege\b/i,
+  /\binstitute\b/i,
+  /\bschool\b/i,
+];
+
+function looksLikeCertLine(line: string): boolean {
+  return CERT_TOKENS.some((re) => re.test(line));
+}
+
+function classifyBlock(block: string): "cert" | "education" {
+  const certHits = CERT_TOKENS.reduce((n, re) => n + (re.test(block) ? 1 : 0), 0);
+  const eduHits = EDU_TOKENS.reduce((n, re) => n + (re.test(block) ? 1 : 0), 0);
+  // If both signals are present, prefer education unless the cert signal is
+  // strong (e.g. an explicit acronym like CEDS / PMP / RCA).
+  if (eduHits > 0 && certHits === 0) return "education";
+  if (certHits > 0 && eduHits === 0) return "cert";
+  if (certHits > eduHits) return "cert";
+  return "education";
+}
+
+export function partitionEducationAndCerts(eduBody: string): {
+  education: string;
+  certifications: string;
+} {
+  // First try: blank-line separated blocks.
+  const blocks = eduBody
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+
+  if (blocks.length > 1) {
+    const eduParts: string[] = [];
+    const certParts: string[] = [];
+    for (const b of blocks) {
+      if (classifyBlock(b) === "cert") certParts.push(b);
+      else eduParts.push(b);
+    }
+    return {
+      education: eduParts.join("\n\n").trim(),
+      certifications: certParts.join("\n\n").trim(),
+    };
+  }
+
+  // Second try: single block. If it contains cert tokens, walk line-by-line
+  // and lift cert anchor lines (plus the line above as the cert title) into
+  // a separate bucket. Conservative: if no cert anchors, leave education
+  // untouched.
+  if (!CERT_TOKENS.some((re) => re.test(eduBody))) {
+    return { education: eduBody, certifications: "" };
+  }
+
+  const lines = eduBody.split("\n");
+  const moved = new Set<number>();
+  for (let i = 0; i < lines.length; i++) {
+    if (!looksLikeCertLine(lines[i])) continue;
+    // The cert title is usually the previous non-empty line; the issuing body
+    // and "Issued <date>" tend to be the next 1-2 lines.
+    if (i > 0 && lines[i - 1].trim()) moved.add(i - 1);
+    moved.add(i);
+    if (i + 1 < lines.length && lines[i + 1].trim() && !DATE_LINE_RE.test(lines[i + 1])) {
+      moved.add(i + 1);
+    }
+  }
+  if (!moved.size) return { education: eduBody, certifications: "" };
+
+  const certLines: string[] = [];
+  const eduLines: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (moved.has(i)) certLines.push(lines[i]);
+    else eduLines.push(lines[i]);
+  }
+  return {
+    education: eduLines.join("\n").replace(/\n{3,}/g, "\n\n").trim(),
+    certifications: certLines.join("\n").replace(/\n{3,}/g, "\n\n").trim(),
+  };
 }
 
 // ---------- activity ----------

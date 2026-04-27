@@ -151,9 +151,24 @@ export default async function AccountCandidateDetail({
               <dt className="text-xs uppercase tracking-wide text-slate-500">Phone</dt>
               <dd className="mt-0.5">{c.phone ?? "—"}</dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-xs uppercase tracking-wide text-slate-500">LinkedIn</dt>
-              <dd className="mt-0.5 truncate">{c.linkedinUrl ?? "—"}</dd>
+              <dd className="mt-0.5 truncate">
+                {c.linkedinUrl ? (
+                  <a
+                    href={c.linkedinUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-700 hover:underline"
+                  >
+                    {c.linkedinUrl
+                      .replace(/^https?:\/\//, "")
+                      .replace(/\/$/, "")}
+                  </a>
+                ) : (
+                  "—"
+                )}
+              </dd>
             </div>
             <div>
               <dt className="text-xs uppercase tracking-wide text-slate-500">
@@ -230,6 +245,7 @@ export default async function AccountCandidateDetail({
           <h2 className="font-medium">Resume / profile</h2>
           <ResumeUpload candidateId={c.id} />
           <ResumeCards
+            relevantAnchor={c.currentTitle}
             resumes={resumeRows.map((r) => ({
               id: r.id,
               originalFilename: r.originalFilename,
