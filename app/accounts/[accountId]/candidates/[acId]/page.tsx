@@ -249,6 +249,7 @@ export default async function AccountCandidateDetail({
             resumes={resumeRows.map((r) => ({
               id: r.id,
               originalFilename: r.originalFilename,
+              mimeType: r.mimeType,
               extractionStatus: r.extractionStatus,
               extractionError: r.extractionError,
               charCount: r.charCount,
@@ -257,6 +258,7 @@ export default async function AccountCandidateDetail({
               profile: r.profile,
               rawText: r.rawText,
               extractedText: r.extractedText,
+              canRerun: !r.storagePath.startsWith("local/"),
             }))}
           />
         </section>

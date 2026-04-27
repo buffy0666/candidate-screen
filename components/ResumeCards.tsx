@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import type { ResumeProfile, ResumeExperienceItem } from "@/lib/db/schema";
 import {
   formatYears,
@@ -12,6 +13,7 @@ import {
 export type ResumeCardData = {
   id: string;
   originalFilename: string;
+  mimeType: string;
   extractionStatus: "pending" | "ok" | "failed";
   extractionError: string | null;
   charCount: number | null;
@@ -20,6 +22,7 @@ export type ResumeCardData = {
   profile: ResumeProfile | null;
   rawText: string | null;
   extractedText: string | null;
+  canRerun: boolean;
 };
 
 export function ResumeCards({
@@ -54,22 +57,26 @@ function ResumeCard({
   const profile = resume.profile;
   const isLinkedIn = resume.sourceKind === "linkedin_text";
   const hasGeneratedResume = isLinkedIn && profile && hasAnyProfileContent(profile);
+  const isPdf =
+    resume.mimeType.toLowerCase().includes("pdf") ||
+    resume.originalFilename.toLowerCase().endsWith(".pdf");
 
   return (
     <article className="overflow-hidden rounded-lg border bg-white text-sm shadow-sm">
       {/* ---- Header strip ---- */}
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b bg-slate-50 px-4 py-2.5">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-slate-50 px-4 py-2.5">
         <div className="flex items-center gap-2">
           <span className="font-medium text-slate-900">
             {resume.originalFilename}
           </span>
           <SourceBadge kind={resume.sourceKind} />
         </div>
-        <div className="flex items-center gap-3 text-xs text-slate-500">
+        <div className="flex flex-wrap items-center justify-end gap-3 text-xs text-slate-500">
           <span>
             {resume.charCount ?? 0} chars · ~{resume.tokenEstimate ?? 0} tokens
           </span>
           <StatusPill status={resume.extractionStatus} />
+          <ResumeRerunButton resumeId={resume.id} canRerun={resume.canRerun} isPdf={isPdf} />
         </div>
       </header>
 
@@ -95,6 +102,79 @@ function ResumeCard({
         {isLinkedIn && profile && <ProfileDashboard profile={profile} />}
       </div>
     </article>
+  );
+}
+
+function ResumeRerunButton({
+  resumeId,
+  canRerun,
+  isPdf,
+}: {
+  resumeId: string;
+  canRerun: boolean;
+  isPdf: boolean;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function rerun() {
+    if (!canRerun || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/resume/${resumeId}/rerun`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        setError(await res.text());
+        return;
+      }
+      const data = (await res.json()) as { error?: string };
+      if (data.error) {
+        setError(data.error);
+      }
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to rerun extraction");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const label = busy
+    ? "Re-running..."
+    : isPdf
+      ? "Re-run extraction / OCR"
+      : "Re-run extraction";
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <button
+        type="button"
+        onClick={rerun}
+        disabled={!canRerun || busy}
+        title={
+          canRerun
+            ? label
+            : "Original file is not available in storage. Re-upload it to run extraction again."
+        }
+        className={
+          "rounded border px-2.5 py-1 text-[11px] font-medium transition " +
+          (!canRerun || busy
+            ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
+            : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100")
+        }
+      >
+        {label}
+      </button>
+      {error && <p className="max-w-64 text-right text-[11px] text-red-600">{error}</p>}
+      {!canRerun && !error && (
+        <p className="max-w-64 text-right text-[11px] text-slate-400">
+          Re-upload required to rerun extraction.
+        </p>
+      )}
+    </div>
   );
 }
 
