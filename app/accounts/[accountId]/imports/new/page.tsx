@@ -39,8 +39,8 @@ export default async function AccountImportNew({
         <h1 className="text-2xl font-semibold">Import candidates</h1>
         <p className="mt-1 text-sm text-slate-600">
           Importing into <span className="font-medium">{account.name}</span>.
-          Upload a CSV or XLSX, map the columns, then choose the JD you want
-          this batch assessed against.
+          Upload a CSV or XLSX, or enter one candidate manually, then choose
+          the JD you want this batch assessed against.
         </p>
         <ImportWizard accountId={accountId} jobs={jobs} />
       </main>

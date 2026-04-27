@@ -89,7 +89,7 @@ export default async function AccountCandidatesPage({
               href={`/accounts/${accountId}/imports/new`}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
             >
-              Import CSV / XLSX
+              Import candidates
             </Link>
           </div>
         </div>
@@ -155,7 +155,7 @@ export default async function AccountCandidatesPage({
                       href={`/accounts/${accountId}/imports/new`}
                       className="font-medium text-slate-800 underline-offset-2 hover:underline"
                     >
-                      Import a CSV
+                      Import candidates
                     </Link>{" "}
                     to get started.
                   </td>

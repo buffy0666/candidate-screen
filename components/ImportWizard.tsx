@@ -4,6 +4,50 @@ import Link from "next/link";
 import { useState } from "react";
 import { CANONICAL_FIELDS, type CanonicalField } from "@/lib/import/columnMap";
 
+type ImportMode = "file" | "manual";
+type ManualField =
+  | "full_name"
+  | "email"
+  | "phone"
+  | "location"
+  | "linkedin_url"
+  | "current_title"
+  | "years_experience"
+  | "resume_url"
+  | "notes";
+
+type ManualFieldConfig = {
+  key: ManualField;
+  label: string;
+  multiline?: boolean;
+  fullWidth?: boolean;
+  requiredHint?: boolean;
+};
+
+const MANUAL_FIELDS: readonly ManualFieldConfig[] = [
+  { key: "full_name", label: "Full name", requiredHint: true },
+  { key: "email", label: "Email" },
+  { key: "phone", label: "Phone" },
+  { key: "location", label: "Location" },
+  { key: "linkedin_url", label: "LinkedIn URL" },
+  { key: "current_title", label: "Current title" },
+  { key: "years_experience", label: "Years of experience" },
+  { key: "resume_url", label: "Resume URL" },
+  { key: "notes", label: "Notes", multiline: true, fullWidth: true },
+] as const;
+
+const EMPTY_MANUAL: Record<ManualField, string> = {
+  full_name: "",
+  email: "",
+  phone: "",
+  location: "",
+  linkedin_url: "",
+  current_title: "",
+  years_experience: "",
+  resume_url: "",
+  notes: "",
+};
+
 type PreviewResponse = {
   headers: string[];
   rows: Record<string, string>[];
@@ -45,7 +89,9 @@ export function ImportWizard({
   accountId: string;
   jobs: JobOption[];
 }) {
+  const [mode, setMode] = useState<ImportMode>("file");
   const [file, setFile] = useState<File | null>(null);
+  const [manual, setManual] = useState<Record<ManualField, string>>(EMPTY_MANUAL);
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [mapping, setMapping] = useState<Record<string, CanonicalField | "">>({});
   const [committing, setCommitting] = useState(false);
@@ -55,9 +101,52 @@ export function ImportWizard({
   const [scoreResult, setScoreResult] = useState<ScoreResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  function resetFlow() {
+    setPreview(null);
+    setMapping({});
+    setResult(null);
+    setScoreResult(null);
+    setError(null);
+  }
+
+  function switchMode(nextMode: ImportMode) {
+    setMode(nextMode);
+    resetFlow();
+  }
+
+  function buildManualCommitPayload() {
+    const row = Object.fromEntries(
+      Object.entries(manual)
+        .map(([key, value]) => [key, value.trim()])
+        .filter(([, value]) => value.length > 0),
+    ) as Record<string, string>;
+
+    if (!row.full_name && !row.email) {
+      return null;
+    }
+
+    const columnMap = Object.fromEntries(
+      Object.keys(row).map((key) => [key, key as CanonicalField]),
+    ) as Record<string, CanonicalField>;
+
+    const baseName = row.full_name ?? row.email ?? "candidate";
+    const safeName = baseName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "candidate";
+
+    return {
+      filename: `manual-${safeName}`,
+      columnMap,
+      rows: [row],
+    };
+  }
+
   async function onPreview() {
     if (!file) return;
     setError(null);
+    setResult(null);
+    setScoreResult(null);
     const fd = new FormData();
     fd.append("file", file);
     const res = await fetch(`/api/accounts/${accountId}/import/preview`, {
@@ -100,6 +189,34 @@ export function ImportWizard({
     setResult(data);
   }
 
+  async function onManualCommit() {
+    const payload = buildManualCommitPayload();
+    if (!payload) {
+      setError("Enter at least a full name or an email for the candidate.");
+      return;
+    }
+
+    setCommitting(true);
+    setError(null);
+    setResult(null);
+    setScoreResult(null);
+
+    const res = await fetch(`/api/accounts/${accountId}/import/commit`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    setCommitting(false);
+    if (!res.ok) {
+      setError(await res.text());
+      return;
+    }
+
+    const data = (await res.json()) as CommitResponse;
+    setResult(data);
+  }
+
   async function onRunAssessment() {
     if (!result || !selectedJobId) return;
     setScoring(true);
@@ -128,24 +245,130 @@ export function ImportWizard({
   return (
     <div className="mt-6 space-y-6">
       <div className="rounded-lg border bg-white p-4">
-        <label className="block text-sm font-medium">Upload file</label>
-        <input
-          type="file"
-          accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          className="mt-2 block"
-        />
-        <button
-          type="button"
-          disabled={!file}
-          onClick={onPreview}
-          className="mt-3 rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
-        >
-          Preview
-        </button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-medium text-slate-900">Import source</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Upload a spreadsheet or enter one candidate by hand. Manual entry uses the same normalize and merge flow as CSV imports.
+            </p>
+          </div>
+          <div
+            role="tablist"
+            aria-label="Import mode"
+            className="inline-flex rounded-md border bg-slate-50 p-0.5 text-sm"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "file"}
+              onClick={() => switchMode("file")}
+              className={
+                "rounded-[5px] px-3 py-1.5 transition " +
+                (mode === "file"
+                  ? "bg-white font-medium text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900")
+              }
+            >
+              File import
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "manual"}
+              onClick={() => switchMode("manual")}
+              className={
+                "rounded-[5px] px-3 py-1.5 transition " +
+                (mode === "manual"
+                  ? "bg-white font-medium text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900")
+              }
+            >
+              Manual candidate
+            </button>
+          </div>
+        </div>
+
+        {mode === "file" ? (
+          <>
+            <label className="mt-4 block text-sm font-medium">Upload file</label>
+            <input
+              type="file"
+              accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              onChange={(e) => {
+                setFile(e.target.files?.[0] ?? null);
+                resetFlow();
+              }}
+              className="mt-2 block"
+            />
+            <button
+              type="button"
+              disabled={!file}
+              onClick={onPreview}
+              className="mt-3 rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+            >
+              Preview
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              {MANUAL_FIELDS.map((field) => (
+                <label
+                  key={field.key}
+                  className={field.fullWidth ? "sm:col-span-2" : undefined}
+                >
+                  <span className="block text-sm font-medium text-slate-700">
+                    {field.label}
+                    {field.requiredHint && (
+                      <span className="ml-1 text-xs font-normal text-slate-500">
+                        (or enter email instead)
+                      </span>
+                    )}
+                  </span>
+                  {field.multiline ? (
+                    <textarea
+                      value={manual[field.key]}
+                      onChange={(e) => {
+                        setManual((current) => ({
+                          ...current,
+                          [field.key]: e.target.value,
+                        }));
+                        setError(null);
+                      }}
+                      rows={4}
+                      className="mt-1 w-full rounded border px-3 py-2 text-sm"
+                      placeholder={field.label}
+                    />
+                  ) : (
+                    <input
+                      value={manual[field.key]}
+                      onChange={(e) => {
+                        setManual((current) => ({
+                          ...current,
+                          [field.key]: e.target.value,
+                        }));
+                        setError(null);
+                      }}
+                      className="mt-1 w-full rounded border px-3 py-2 text-sm"
+                      placeholder={field.label}
+                    />
+                  )}
+                </label>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={committing}
+              onClick={onManualCommit}
+              className="mt-4 rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+            >
+              {committing ? "Importing…" : "Import this candidate"}
+            </button>
+          </>
+        )}
       </div>
 
-      {preview && (
+      {preview && mode === "file" && (
         <div className="rounded-lg border bg-white p-4">
           <h2 className="font-medium">Map columns</h2>
           <p className="text-sm text-slate-600">

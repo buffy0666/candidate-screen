@@ -236,7 +236,7 @@ export default async function AccountHome({
                     href={`/accounts/${accountId}/imports/new`}
                     className="font-medium text-slate-800 underline-offset-2 hover:underline"
                   >
-                    Upload a CSV
+                    Import candidates
                   </Link>{" "}
                   to begin.
                 </li>
