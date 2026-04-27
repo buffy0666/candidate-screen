@@ -35,9 +35,10 @@ export function ResumeUpload({ candidateId }: { candidateId: string }) {
         className="text-sm"
       />
       <p className="mt-1 text-xs text-slate-500">
-        Accepts PDF, HTML, or plain text (.txt). For LinkedIn profiles, copy
-        the full page as text and upload — we&apos;ll extract structured
-        sections automatically.
+        Accepts PDF, HTML, or plain text (.txt). Text PDFs are extracted
+        directly, and scanned PDFs fall back to local OCR automatically. For
+        LinkedIn profiles, copy the full page as text and upload — we&apos;ll
+        extract structured sections automatically.
       </p>
       {busy && <span className="ml-2 text-xs text-slate-500">Uploading…</span>}
       {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
