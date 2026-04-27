@@ -101,7 +101,7 @@ export default async function CanonicalCandidate({
   return (
     <>
       <Nav isAdmin />
-      <main className="mx-auto max-w-4xl space-y-6 px-6 py-8">
+      <main className="mx-auto w-full max-w-[1400px] space-y-6 px-8 py-8">
         <div>
           <Link href="/repository" className="text-sm text-blue-700">
             ← Repository

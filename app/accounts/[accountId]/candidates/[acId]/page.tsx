@@ -123,7 +123,8 @@ export default async function AccountCandidateDetail({
   return (
     <>
       <Nav account={account} isAdmin={session.role === "admin"} />
-      <main className="mx-auto max-w-4xl space-y-6 px-6 py-8">
+      <main className="mx-auto w-full max-w-[1400px] space-y-6 px-8 py-8">
+        {/* ---- Page header ---- */}
         <div>
           <Link
             href={`/accounts/${accountId}/candidates`}
@@ -131,21 +132,35 @@ export default async function AccountCandidateDetail({
           >
             ← All candidates in {account.name}
           </Link>
-          <h1 className="mt-2 text-2xl font-semibold">
-            {c.fullName ?? "(no name)"}
-          </h1>
-          <div className="mt-1 text-sm text-slate-600">
-            {c.currentTitle ?? "—"} · {c.location ?? "—"}
+          <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <h1 className="text-3xl font-semibold tracking-tight">
+              {c.fullName ?? "(no name)"}
+            </h1>
+            <div className="text-base text-slate-600">
+              {c.currentTitle ?? "—"}
+              <span className="px-2 text-slate-400">·</span>
+              {c.location ?? "—"}
+            </div>
           </div>
-          <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
-            <dt className="text-slate-500">Email</dt>
-            <dd>{c.email ?? "—"}</dd>
-            <dt className="text-slate-500">Phone</dt>
-            <dd>{c.phone ?? "—"}</dd>
-            <dt className="text-slate-500">LinkedIn</dt>
-            <dd>{c.linkedinUrl ?? "—"}</dd>
-            <dt className="text-slate-500">Years experience</dt>
-            <dd>{c.yearsExperience ?? "—"}</dd>
+          <dl className="mt-4 grid grid-cols-4 gap-x-6 gap-y-2 text-sm">
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-slate-500">Email</dt>
+              <dd className="mt-0.5">{c.email ?? "—"}</dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-slate-500">Phone</dt>
+              <dd className="mt-0.5">{c.phone ?? "—"}</dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-slate-500">LinkedIn</dt>
+              <dd className="mt-0.5 truncate">{c.linkedinUrl ?? "—"}</dd>
+            </div>
+            <div>
+              <dt className="text-xs uppercase tracking-wide text-slate-500">
+                Years experience
+              </dt>
+              <dd className="mt-0.5">{c.yearsExperience ?? "—"}</dd>
+            </div>
           </dl>
           {c.notes && (
             <p className="mt-3 whitespace-pre-wrap text-sm text-slate-700">
@@ -154,47 +169,63 @@ export default async function AccountCandidateDetail({
           )}
         </div>
 
-        <section className="rounded-lg border bg-white p-4 text-sm">
-          <h2 className="font-medium">Account context</h2>
-          <dl className="mt-2 grid grid-cols-2 gap-2">
-            <dt className="text-slate-500">Status</dt>
-            <dd>{ac.status}</dd>
-            <dt className="text-slate-500">Outreach</dt>
-            <dd>{ac.outreachState}</dd>
-            <dt className="text-slate-500">Submission</dt>
-            <dd>{ac.submissionState}</dd>
-          </dl>
-          {ac.fitSummary && (
-            <p className="mt-3 whitespace-pre-wrap text-slate-700">
-              {ac.fitSummary}
-            </p>
-          )}
-          {ac.notes && (
-            <p className="mt-3 whitespace-pre-wrap text-slate-700">
-              <span className="font-medium">Account notes:</span> {ac.notes}
-            </p>
-          )}
-        </section>
+        {/* ---- Account context | Recruiter team (side by side) ---- */}
+        <div className="grid grid-cols-12 gap-6">
+          <section className="col-span-5 rounded-lg border bg-white p-4 text-sm">
+            <h2 className="font-medium">Account context</h2>
+            <dl className="mt-2 grid grid-cols-3 gap-x-4 gap-y-1.5">
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-slate-500">
+                  Status
+                </dt>
+                <dd className="mt-0.5">{ac.status}</dd>
+              </div>
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-slate-500">
+                  Outreach
+                </dt>
+                <dd className="mt-0.5">{ac.outreachState}</dd>
+              </div>
+              <div>
+                <dt className="text-xs uppercase tracking-wide text-slate-500">
+                  Submission
+                </dt>
+                <dd className="mt-0.5">{ac.submissionState}</dd>
+              </div>
+            </dl>
+            {ac.fitSummary && (
+              <p className="mt-3 whitespace-pre-wrap text-slate-700">
+                {ac.fitSummary}
+              </p>
+            )}
+            {ac.notes && (
+              <p className="mt-3 whitespace-pre-wrap text-slate-700">
+                <span className="font-medium">Account notes:</span> {ac.notes}
+              </p>
+            )}
+          </section>
 
-        <section className="rounded-lg border bg-white p-4 text-sm">
-          <h2 className="font-medium">Recruiter team</h2>
-          <p className="mt-1 text-xs text-slate-500">
-            One primary recruiter owns this candidate within {account.name}.
-            Collaborators are additional recruiters who can see the same
-            context without taking over ownership.
-          </p>
-          <div className="mt-3">
-            <CollaboratorsForm
-              accountId={accountId}
-              acId={ac.id}
-              canEdit={canEditCollaborators}
-              primaryUserId={ac.primaryRecruiterId}
-              members={members}
-              collaborators={collaboratorRows}
-            />
-          </div>
-        </section>
+          <section className="col-span-7 rounded-lg border bg-white p-4 text-sm">
+            <h2 className="font-medium">Recruiter team</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              One primary recruiter owns this candidate within {account.name}.
+              Collaborators are additional recruiters who can see the same
+              context without taking over ownership.
+            </p>
+            <div className="mt-3">
+              <CollaboratorsForm
+                accountId={accountId}
+                acId={ac.id}
+                canEdit={canEditCollaborators}
+                primaryUserId={ac.primaryRecruiterId}
+                members={members}
+                collaborators={collaboratorRows}
+              />
+            </div>
+          </section>
+        </div>
 
+        {/* ---- Resume / profile (full width — internal grid takes advantage) ---- */}
         <section className="rounded-lg border bg-white p-4">
           <h2 className="font-medium">Resume / profile</h2>
           <ResumeUpload candidateId={c.id} />
@@ -214,9 +245,10 @@ export default async function AccountCandidateDetail({
           />
         </section>
 
+        {/* ---- Assessments ---- */}
         <section className="rounded-lg border bg-white p-4">
           <h2 className="font-medium">Assessments in this account</h2>
-          <div className="mt-2 space-y-2">
+          <div className="mt-2 grid grid-cols-1 gap-2 lg:grid-cols-2">
             {assessRows.map(({ a, jd }) => (
               <Link
                 key={a.id}
