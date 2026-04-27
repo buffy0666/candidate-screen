@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { ResumeProfile, ResumeExperienceItem } from "@/lib/db/schema";
 import {
   formatYears,
+  parseDateRange,
   relevantWorkMonths,
   totalWorkMonths,
 } from "@/lib/parsing/experience-stats";
@@ -117,6 +118,7 @@ function GeneratedResume({
 
   const totalMonths = totalWorkMonths(profile.experienceItems);
   const relevantMonths = relevantWorkMonths(profile.experienceItems, anchor);
+  const jobMini = getJobMini(profile.experienceItems);
 
   return (
     <section className="rounded-lg border border-slate-200 bg-gradient-to-b from-white to-slate-50/50 p-6 shadow-sm">
@@ -177,14 +179,20 @@ function GeneratedResume({
         </ResumeBlock>
       )}
 
-      {/* ---- Education | Certifications (kept clearly separate) ---- */}
-      <ResumeRowPair
-        left={{ label: "Education", body: profile.education }}
-        right={{
-          label: "Licenses & certifications",
-          body: profile.certifications,
-        }}
-      />
+      {/* ---- Summary boxes: always visible, even when parsing is thin ---- */}
+      <div className="mt-5 grid gap-4 xl:grid-cols-3">
+        <SummaryTextCard
+          label="Education"
+          body={profile.education}
+          emptyLabel="No education found"
+        />
+        <SummaryTextCard
+          label="Licenses & certifications"
+          body={profile.certifications}
+          emptyLabel="No certifications found"
+        />
+        <JobMiniCard item={jobMini} />
+      </div>
 
       {/* ---- Experience ---- */}
       {(profile.experienceItems?.length ?? 0) > 0 && (
@@ -249,6 +257,88 @@ function MetricCard({
         {value}
       </div>
       {caption && <p className="mt-1 text-[11px] text-slate-500">{caption}</p>}
+    </div>
+  );
+}
+
+function SummaryTextCard({
+  label,
+  body,
+  emptyLabel,
+}: {
+  label: string;
+  body?: string;
+  emptyLabel: string;
+}) {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm">
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+        {label}
+      </div>
+      {body ? (
+        <div className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+          {body}
+        </div>
+      ) : (
+        <p className="mt-2 text-sm italic text-slate-400">{emptyLabel}</p>
+      )}
+    </div>
+  );
+}
+
+function getJobMini(
+  items: ResumeExperienceItem[] | undefined | null,
+): ResumeExperienceItem | null {
+  return items?.find((item) => item.title || item.company || item.dates) ?? null;
+}
+
+function monthsForExperienceItem(item: ResumeExperienceItem | null): number | null {
+  if (!item?.dates) return null;
+  const range = parseDateRange(item.dates);
+  if (!range) return null;
+  return (range.endY - range.startY) * 12 + (range.endM - range.startM) + 1;
+}
+
+function JobMiniCard({ item }: { item: ResumeExperienceItem | null }) {
+  const years = formatYears(monthsForExperienceItem(item));
+  const rows = [
+    {
+      label: "Job title",
+      value: item?.title || "No job title found",
+      empty: !item?.title,
+    },
+    {
+      label: "Date range",
+      value: item?.dates || "No date range found",
+      empty: !item?.dates,
+    },
+    {
+      label: "Years",
+      value: years === "—" ? "No years found" : years,
+      empty: years === "—",
+    },
+    {
+      label: "Company",
+      value: item?.company || "No company found",
+      empty: !item?.company,
+    },
+  ];
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm">
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+        Job mini
+      </div>
+      <dl className="mt-2 space-y-2">
+        {rows.map((row) => (
+          <div key={row.label} className="grid grid-cols-[92px_1fr] gap-3 text-sm">
+            <dt className="font-medium text-slate-500">{row.label}</dt>
+            <dd className={row.empty ? "italic text-slate-400" : "text-slate-800"}>
+              {row.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }
