@@ -59,7 +59,7 @@ export class MockProvider implements LLMProvider {
     const locationApplicable = input.jd.parsed.locationIsHardConstraint;
     const locationScore = locationApplicable ? 65 : 100;
 
-    const factorScores = {
+    const builtinFactorScores = {
       skillsMatch: {
         score: skillsScore,
         evidence: required
@@ -102,7 +102,7 @@ export class MockProvider implements LLMProvider {
         score: locationScore,
         evidence: locationApplicable
           ? [`JD location constraint: ${input.jd.parsed.location ?? "n/a"}`]
-          : ["JD has no hard location constraint — factor skipped"],
+          : ["JD has no hard location constraint - factor skipped"],
         gaps: [],
         applicable: locationApplicable,
       },
@@ -117,9 +117,58 @@ export class MockProvider implements LLMProvider {
       },
     };
 
+    const genericScore = Math.round(
+      (skillsScore + yearsScore + titleScore + domainScore + qualScore + evidenceScore) /
+        6,
+    );
+
+    const factorScores = Object.fromEntries(
+      input.rules.factors.map((factor) => {
+        const builtin = builtinFactorScores[
+          factor.key as keyof typeof builtinFactorScores
+        ];
+        if (builtin) return [factor.key, builtin];
+        return [
+          factor.key,
+          {
+            score: genericScore,
+            evidence: [`Custom factor: ${factor.label}`],
+            gaps: [
+              `Mock provider used a generic fallback for ${factor.label}. Use a real AI provider for richer judgment.`,
+            ],
+            applicable: true,
+          },
+        ];
+      }),
+    );
+
+    const relYears = input.derived.relevantYears;
+    const totYears = input.derived.totalYears;
+    const minYears = input.jd.parsed.minYears ?? 0;
+    const meetsYears = relYears == null ? null : relYears >= minYears;
+    const clearMiss =
+      meetsYears === false || (required.length > 0 && matched === 0);
+    const gateStatus: "meets" | "borderline" | "misses" = clearMiss
+      ? "misses"
+      : meetsYears && skillsScore >= 60
+        ? "meets"
+        : "borderline";
+    const recommendation: "advance" | "review_manually" | "hold" | "reject" =
+      gateStatus === "misses"
+        ? "reject"
+        : gateStatus === "meets" && skillsScore >= 70
+          ? "advance"
+          : "review_manually";
+    const name = input.candidate.fullName ?? "the candidate";
+    const submitOpener = `Here is my assessment of ${name} for the ${input.jd.title} role.`;
+    const rejectOpener = `Quick note on ${name} for the ${input.jd.title} role.`;
+
     return {
       value: {
         factorScores,
+        recommendation,
+        confidence: input.derived.confidenceCeiling,
+        gateStatus,
         strengths: [
           matched > 0
             ? `Matched ${matched}/${required.length} required skills`
@@ -127,13 +176,27 @@ export class MockProvider implements LLMProvider {
           input.candidate.currentTitle
             ? `Currently ${input.candidate.currentTitle}`
             : "Title not specified",
-        ],
+          relYears != null ? `Relevant experience: ${relYears.toFixed(1)} yrs` : "",
+        ].filter(Boolean),
         gaps:
           matched < required.length
-            ? [`Missing: ${required.slice(matched).join(", ") || "n/a"}`]
+            ? [`Missing required skills: ${required.slice(matched).join(", ") || "n/a"}`]
             : [],
-        reasoningSummary:
-          "Mock scoring result. Replace AI_PROVIDER=mock with anthropic for a real evaluation.",
+        redFlags: clearMiss
+          ? [
+              required.length > 0 && matched === 0
+                ? "No required-skill evidence found in resume"
+                : `Below JD minimum: ${minYears} yrs required, ~${(relYears ?? 0).toFixed(1)} relevant`,
+            ]
+          : [],
+        missingInfo: !resume
+          ? ["No resume / profile text on file"]
+          : input.candidate.experienceItems?.length
+            ? []
+            : ["Could not parse structured experience items"],
+        reasoningSummary: `${name} ${meetsYears === false ? "appears to fall short of the JD's minimum experience" : "looks plausibly aligned with the JD"}. Based on a ${matched}/${required.length || 0} required-skill overlap, ~${(relYears ?? 0).toFixed(1)} relevant years, and a ${input.derived.evidenceStrength}/100 evidence strength reading. Mock provider — switch to anthropic for a real evaluation.`,
+        clientSubmitText: `${submitOpener} ${name} brings approximately ${(relYears ?? totYears ?? 0).toFixed(1)} years of relevant experience and shows overlap with the role's required skills (${matched}/${required.length || 0}). The strongest evidence is in ${input.candidate.currentTitle ?? "their current scope of work"}. Where the profile is thinner we can confirm in a screening conversation, but on paper this looks worth a closer look.`,
+        clientRejectText: `${rejectOpener} After reviewing the profile against the requirements, this isn't a fit for this search. ${clearMiss ? `The most material gap is around ${required.length > 0 && matched === 0 ? "core required skills, where we did not find supporting evidence in the work history" : "the years-of-experience bar"}.` : "The profile shows partial overlap but the strongest evidence sits outside the JD's core requirements."} Happy to keep them in mind for adjacent searches if useful.`,
       },
       meta: buildMeta("mock", SCORING_PROMPT_VERSION, started),
     };

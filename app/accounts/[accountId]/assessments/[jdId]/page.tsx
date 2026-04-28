@@ -13,14 +13,15 @@ import {
 import { requireSession, requireAccountAccess } from "@/lib/auth/context";
 import { Nav } from "@/components/Nav";
 import { AssessmentRefreshPanel } from "@/components/AssessmentRefreshPanel";
+import { AssessmentCard } from "@/components/AssessmentCard";
 
 export const dynamic = "force-dynamic";
 
-const LABEL_CLASS: Record<string, string> = {
-  great: "bg-emerald-100 text-emerald-800",
-  good: "bg-green-100 text-green-800",
-  fair: "bg-amber-100 text-amber-800",
-  poor: "bg-red-100 text-red-800",
+const REC_RANK: Record<string, number> = {
+  advance: 0,
+  review_manually: 1,
+  hold: 2,
+  reject: 3,
 };
 
 function toDate(value: Date | string | null | undefined) {
@@ -153,8 +154,20 @@ export default async function AccountAssessmentsForJob({
     }
   }
 
+  // Sort by recommendation tier first (advance → review → hold → reject),
+  // then by score within each tier. This makes the page open with the
+  // candidates a recruiter actually needs to act on.
   const rows = Array.from(latestAssessmentByCandidate.values()).sort(
-    (left, right) => Number(right.a.score ?? 0) - Number(left.a.score ?? 0),
+    (left, right) => {
+      const lr = left.a.recommendation
+        ? (REC_RANK[left.a.recommendation] ?? 99)
+        : 99;
+      const rr = right.a.recommendation
+        ? (REC_RANK[right.a.recommendation] ?? 99)
+        : 99;
+      if (lr !== rr) return lr - rr;
+      return Number(right.a.score ?? 0) - Number(left.a.score ?? 0);
+    },
   );
 
   const staleCandidateIds = new Set<string>();
@@ -192,7 +205,7 @@ export default async function AccountAssessmentsForJob({
   return (
     <>
       <Nav account={account} isAdmin={session.role === "admin"} />
-      <main className="mx-auto max-w-5xl px-6 py-8">
+      <main className="mx-auto w-full max-w-[1400px] px-8 py-8">
         <Link
           href={`/accounts/${accountId}/jds/${jd.id}`}
           className="text-sm text-blue-700"
@@ -232,63 +245,36 @@ export default async function AccountAssessmentsForJob({
             lastRunLabel={formatDateTime(lastRunAt)}
           />
         </div>
-        <div className="mt-6 space-y-3">
+        <div className="mt-6 space-y-4">
           {rows.map(({ a, candidate, acId }) => (
-            <div key={a.id} className="rounded-lg border bg-white p-4">
-              <div className="flex items-start justify-between">
-                <div>
-                  {acId ? (
-                    <Link
-                      href={`/accounts/${accountId}/candidates/${acId}`}
-                      className="text-lg font-medium text-blue-700"
-                    >
-                      {candidate.fullName ?? "(no name)"}
-                    </Link>
-                  ) : (
-                    <span className="text-lg font-medium text-slate-900">
-                      {candidate.fullName ?? "(no name)"}
-                    </span>
-                  )}
-                  <div className="text-sm text-slate-500">
-                    {candidate.currentTitle ?? "—"} · {candidate.location ?? "—"}
-                  </div>
-                  {staleCandidateIds.has(candidate.id) && (
-                    <div className="mt-2 inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-amber-800">
-                      New candidate data available
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center gap-3">
-                  <span
-                    className={`rounded px-2 py-0.5 text-xs uppercase ${LABEL_CLASS[a.label ?? "poor"]}`}
-                  >
-                    {a.label}
-                  </span>
-                  <span className="text-xl font-semibold">{a.score}</span>
-                </div>
-              </div>
-              {a.reasoningSummary && (
-                <p className="mt-2 text-sm text-slate-700">{a.reasoningSummary}</p>
-              )}
-              <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
-                <div>
-                  <div className="font-medium text-slate-700">Strengths</div>
-                  <ul className="mt-1 list-disc pl-5 text-slate-600">
-                    {(a.strengths ?? []).map((s, i) => (
-                      <li key={i}>{s}</li>
-                    ))}
-                  </ul>
-                </div>
-                <div>
-                  <div className="font-medium text-slate-700">Gaps</div>
-                  <ul className="mt-1 list-disc pl-5 text-slate-600">
-                    {(a.gaps ?? []).map((s, i) => (
-                      <li key={i}>{s}</li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            </div>
+            <AssessmentCard
+              key={a.id}
+              data={{
+                id: a.id,
+                candidateId: candidate.id,
+                candidateName: candidate.fullName,
+                candidateTitle: candidate.currentTitle,
+                candidateLocation: candidate.location,
+                acId,
+                accountId,
+                isStale: staleCandidateIds.has(candidate.id),
+                score: a.score != null ? Number(a.score) : null,
+                label: a.label,
+                recommendation: a.recommendation,
+                confidence: a.confidence,
+                gateStatus: a.gateStatus,
+                totalYears: a.totalYears != null ? Number(a.totalYears) : null,
+                relevantYears:
+                  a.relevantYears != null ? Number(a.relevantYears) : null,
+                strengths: a.strengths ?? [],
+                gaps: a.gaps ?? [],
+                redFlags: a.redFlags ?? [],
+                missingInfo: a.missingInfo ?? [],
+                reasoningSummary: a.reasoningSummary,
+                clientSubmitText: a.clientSubmitText,
+                clientRejectText: a.clientRejectText,
+              }}
+            />
           ))}
           {!rows.length && (
             <p className="text-sm text-slate-500">

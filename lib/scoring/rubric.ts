@@ -1,14 +1,5 @@
-import type { FactorScores } from "@/lib/db/schema";
-
-export const FACTOR_WEIGHTS = {
-  skillsMatch: 25,
-  yearsExperience: 20,
-  titleSeniority: 15,
-  industryDomain: 15,
-  qualifications: 15,
-  locationConstraint: 5,
-  evidenceStrength: 5,
-} as const;
+import type { FactorScores, ScoringFactorDefinition } from "@/lib/db/schema";
+import { DEFAULT_SCORING_FACTORS } from "./rules";
 
 export type ScoreLabel = "great" | "good" | "fair" | "poor";
 
@@ -19,18 +10,20 @@ export function labelForScore(score: number): ScoreLabel {
   return "poor";
 }
 
-export function aggregateScore(factors: FactorScores): number {
+export function aggregateScore(
+  factors: FactorScores,
+  weights: ScoringFactorDefinition[] = DEFAULT_SCORING_FACTORS,
+): number {
   let weightedSum = 0;
   let totalWeight = 0;
-  for (const [key, weight] of Object.entries(FACTOR_WEIGHTS) as [
-    keyof FactorScores,
-    number,
-  ][]) {
-    const f = factors[key];
-    if (!f || !f.applicable) continue;
-    weightedSum += f.score * weight;
-    totalWeight += weight;
+
+  for (const factor of weights) {
+    const result = factors[factor.key];
+    if (!result || !result.applicable) continue;
+    weightedSum += result.score * factor.weight;
+    totalWeight += factor.weight;
   }
+
   if (totalWeight === 0) return 0;
   return Math.round((weightedSum / totalWeight) * 100) / 100;
 }

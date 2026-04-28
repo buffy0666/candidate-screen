@@ -1,10 +1,32 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CANONICAL_FIELDS, type CanonicalField } from "@/lib/import/columnMap";
+import { ImportStatusPill } from "@/components/ImportStatusPill";
 
-type ImportMode = "file" | "manual";
+type ImportMode = "file" | "manual" | "batch";
+
+type ImportStatus = "complete" | "needs_qc" | "needs_update";
+
+type BatchPreviewItem = {
+  filename: string;
+  fields: Partial<Record<CanonicalField, string>>;
+  sourceKind: string;
+  charCount: number;
+  warning?: string;
+  error?: string;
+};
+
+type BatchPreviewSkipped = {
+  filename: string;
+  reason: string;
+};
+
+type BatchPreviewResponse = {
+  items: BatchPreviewItem[];
+  skipped: BatchPreviewSkipped[];
+};
 type ManualField =
   | "full_name"
   | "email"
@@ -68,6 +90,7 @@ type CommitResponse = {
     email: string | null;
     location: string | null;
     matchStrength: "strong" | "created" | "weak_review";
+    importStatus: ImportStatus;
   }>;
 };
 
@@ -100,6 +123,9 @@ export function ImportWizard({
   const [scoring, setScoring] = useState(false);
   const [scoreResult, setScoreResult] = useState<ScoreResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [batchScanning, setBatchScanning] = useState(false);
+  const [batchPreview, setBatchPreview] = useState<BatchPreviewResponse | null>(null);
+  const batchInputRef = useRef<HTMLInputElement | null>(null);
 
   function resetFlow() {
     setPreview(null);
@@ -107,6 +133,7 @@ export function ImportWizard({
     setResult(null);
     setScoreResult(null);
     setError(null);
+    setBatchPreview(null);
   }
 
   function switchMode(nextMode: ImportMode) {
@@ -139,6 +166,7 @@ export function ImportWizard({
       filename: `manual-${safeName}`,
       columnMap,
       rows: [row],
+      importStatus: "complete" as const,
     };
   }
 
@@ -180,6 +208,61 @@ export function ImportWizard({
         rows: preview.rows,
       }),
     });
+    setCommitting(false);
+    if (!res.ok) {
+      setError(await res.text());
+      return;
+    }
+    const data = (await res.json()) as CommitResponse;
+    setResult(data);
+  }
+
+  async function onBatchPick(files: FileList | null) {
+    if (!files || !files.length) return;
+    setError(null);
+    setResult(null);
+    setScoreResult(null);
+    setBatchPreview(null);
+    setBatchScanning(true);
+    const fd = new FormData();
+    for (const f of Array.from(files)) fd.append("files", f, f.name);
+    try {
+      const res = await fetch(`/api/accounts/${accountId}/import/batch`, {
+        method: "POST",
+        body: fd,
+      });
+      if (!res.ok) {
+        setError(await res.text());
+        return;
+      }
+      const data = (await res.json()) as BatchPreviewResponse;
+      setBatchPreview(data);
+    } finally {
+      setBatchScanning(false);
+    }
+  }
+
+  async function onBatchCommit() {
+    if (!batchPreview) return;
+    const files = batchInputRef.current?.files;
+    if (!files?.length) {
+      setError("Please pick the batch-import folder again.");
+      return;
+    }
+
+    setCommitting(true);
+    setError(null);
+    setResult(null);
+    setScoreResult(null);
+
+    const fd = new FormData();
+    for (const file of Array.from(files)) fd.append("files", file, file.name);
+
+    const res = await fetch(`/api/accounts/${accountId}/import/batch/commit`, {
+      method: "POST",
+      body: fd,
+    });
+
     setCommitting(false);
     if (!res.ok) {
       setError(await res.text());
@@ -285,10 +368,24 @@ export function ImportWizard({
             >
               Manual candidate
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "batch"}
+              onClick={() => switchMode("batch")}
+              className={
+                "rounded-[5px] px-3 py-1.5 transition " +
+                (mode === "batch"
+                  ? "bg-white font-medium text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900")
+              }
+            >
+              Batch import
+            </button>
           </div>
         </div>
 
-        {mode === "file" ? (
+        {mode === "file" && (
           <>
             <label className="mt-4 block text-sm font-medium">Upload file</label>
             <input
@@ -309,7 +406,137 @@ export function ImportWizard({
               Preview
             </button>
           </>
-        ) : (
+        )}
+
+        {mode === "batch" && (
+          <div className="mt-4 space-y-3">
+            <p className="text-sm text-slate-600">
+              Pick a folder of resumes (PDF, HTML, or TXT). Each file is run
+              through the same OCR/parsing pipeline used for single uploads.
+              Extracted candidates default to{" "}
+              <span className="font-medium text-slate-700">Needs Update</span>
+              {" "}so a recruiter can review them before they&apos;re marked Complete.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                ref={batchInputRef}
+                type="file"
+                multiple
+                // webkitdirectory is the cross-browser way to surface a folder
+                // picker without leaking absolute filesystem paths.
+                // @ts-expect-error - non-standard but widely supported
+                webkitdirectory=""
+                directory=""
+                onChange={(e) => onBatchPick(e.target.files)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => batchInputRef.current?.click()}
+                disabled={batchScanning}
+                className="rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+              >
+                {batchScanning ? "Scanning folder…" : "Batch Import"}
+              </button>
+              {batchPreview && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBatchPreview(null);
+                    if (batchInputRef.current) batchInputRef.current.value = "";
+                  }}
+                  className="rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700"
+                >
+                  Pick a different folder
+                </button>
+              )}
+            </div>
+
+            {batchPreview && (
+              <div className="space-y-3 rounded border bg-slate-50 p-3">
+                <div className="text-sm text-slate-700">
+                  <span className="font-medium">{batchPreview.items.length}</span>
+                  {" "}supported file{batchPreview.items.length === 1 ? "" : "s"} ready.
+                  {batchPreview.skipped.length > 0 && (
+                    <>
+                      {" "}{batchPreview.skipped.length} skipped.
+                    </>
+                  )}
+                </div>
+
+                {batchPreview.items.length > 0 && (
+                  <div className="overflow-hidden rounded border bg-white">
+                    <table className="min-w-full divide-y divide-slate-100 text-sm">
+                      <thead className="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2">File</th>
+                          <th className="px-3 py-2">Name</th>
+                          <th className="px-3 py-2">Location</th>
+                          <th className="px-3 py-2">Current title</th>
+                          <th className="px-3 py-2">Import status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {batchPreview.items.map((it) => (
+                          <tr key={it.filename} className="align-top">
+                            <td className="px-3 py-2 text-slate-700">
+                              <div className="font-mono text-[11px] text-slate-600">
+                                {it.filename}
+                              </div>
+                              <div className="text-[10px] uppercase tracking-wide text-slate-400">
+                                {it.sourceKind}
+                                {it.error ? ` · ${it.error}` : ""}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2">
+                              {it.fields.full_name ?? <span className="text-slate-400">—</span>}
+                            </td>
+                            <td className="px-3 py-2">
+                              {it.fields.location ?? <span className="text-slate-400">—</span>}
+                            </td>
+                            <td className="px-3 py-2">
+                              {it.fields.current_title ?? <span className="text-slate-400">—</span>}
+                            </td>
+                            <td className="px-3 py-2">
+                              <ImportStatusPill value="needs_update" />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {batchPreview.skipped.length > 0 && (
+                  <details className="rounded border bg-white p-3 text-sm text-slate-700">
+                    <summary className="cursor-pointer font-medium">
+                      Skipped files ({batchPreview.skipped.length})
+                    </summary>
+                    <ul className="mt-2 space-y-1 text-xs text-slate-600">
+                      {batchPreview.skipped.map((s) => (
+                        <li key={s.filename}>
+                          <span className="font-mono">{s.filename}</span>
+                          {" "}— {s.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+
+                <button
+                  type="button"
+                  disabled={committing || !batchPreview.items.length}
+                  onClick={onBatchCommit}
+                  className="rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+                >
+                  {committing ? "Importing…" : `Import ${batchPreview.items.length} candidate${batchPreview.items.length === 1 ? "" : "s"}`}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {mode === "manual" && (
           <>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               {MANUAL_FIELDS.map((field) => (
@@ -514,16 +741,19 @@ export function ImportWizard({
                     <div className="font-medium text-slate-900">
                       {candidate.fullName}
                     </div>
-                    {candidate.matchStrength === "weak_review" && (
-                      <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-medium uppercase text-amber-800">
-                        review
-                      </span>
-                    )}
-                    {candidate.matchStrength === "strong" && (
-                      <span className="rounded bg-blue-100 px-2 py-0.5 text-[10px] font-medium uppercase text-blue-800">
-                        existing
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1">
+                      {candidate.matchStrength === "weak_review" && (
+                        <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-medium uppercase text-amber-800">
+                          review
+                        </span>
+                      )}
+                      {candidate.matchStrength === "strong" && (
+                        <span className="rounded bg-blue-100 px-2 py-0.5 text-[10px] font-medium uppercase text-blue-800">
+                          existing
+                        </span>
+                      )}
+                      <ImportStatusPill value={candidate.importStatus} />
+                    </div>
                   </div>
                   <div className="text-sm text-slate-600">
                     {candidate.currentTitle ?? candidate.email ?? "Imported candidate"}

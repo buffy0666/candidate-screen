@@ -9,6 +9,8 @@ import {
 } from "@/lib/db/schema";
 import { requireSession, requireAccountAccess } from "@/lib/auth/context";
 import { Nav } from "@/components/Nav";
+import { ImportStatusPill } from "@/components/ImportStatusPill";
+import type { ImportStatusValue } from "@/lib/import/commit";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +52,7 @@ export default async function AccountCandidatesPage({
       status: accountCandidates.status,
       outreachState: accountCandidates.outreachState,
       submissionState: accountCandidates.submissionState,
+      importStatus: accountCandidates.importStatus,
       recruiterEmail: recruiterAlias.email,
     })
     .from(accountCandidates)
@@ -103,6 +106,7 @@ export default async function AccountCandidatesPage({
                 <th className="px-5 py-3">Location</th>
                 <th className="px-5 py-3">Years</th>
                 <th className="px-5 py-3">Status</th>
+                <th className="px-5 py-3">Import status</th>
                 <th className="px-5 py-3">Recruiter</th>
               </tr>
             </thead>
@@ -139,6 +143,9 @@ export default async function AccountCandidatesPage({
                       {c.status}
                     </span>
                   </td>
+                  <td className="px-5 py-3">
+                    <ImportStatusPill value={c.importStatus as ImportStatusValue} />
+                  </td>
                   <td className="px-5 py-3 text-slate-600">
                     {c.recruiterEmail ?? "—"}
                   </td>
@@ -147,7 +154,7 @@ export default async function AccountCandidatesPage({
               {!rows.length && (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={7}
                     className="px-5 py-12 text-center text-sm text-slate-500"
                   >
                     No candidates in this account yet.{" "}

@@ -10,6 +10,7 @@ const BodySchema = z.object({
   filename: z.string(),
   columnMap: z.record(z.enum(CANONICAL_FIELDS)),
   rows: z.array(z.record(z.string())),
+  importStatus: z.enum(["complete", "needs_qc", "needs_update"]).optional(),
 });
 
 export async function POST(
@@ -33,6 +34,7 @@ export async function POST(
     filename: body.filename,
     columnMap: body.columnMap,
     rows: body.rows,
+    importStatus: body.importStatus,
   });
 
   return NextResponse.json(result);

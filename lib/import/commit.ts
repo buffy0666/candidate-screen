@@ -12,6 +12,8 @@ import type { ImportRowError } from "@/lib/db/schema";
 import { normalizeRow, type NormalizedCandidate } from "./normalize";
 import type { CanonicalField } from "./columnMap";
 
+export type ImportStatusValue = "complete" | "needs_qc" | "needs_update";
+
 export type CommitResult = {
   importBatchId: string;
   insertedCandidateIds: string[];
@@ -26,6 +28,7 @@ export type CommitResult = {
     email: string | null;
     location: string | null;
     matchStrength: "strong" | "created" | "weak_review";
+    importStatus: ImportStatusValue;
   }>;
 };
 
@@ -50,7 +53,13 @@ export async function commitImport(args: {
   filename: string;
   columnMap: Record<string, CanonicalField>;
   rows: Record<string, string>[];
+  // Default Import Status applied to new account_candidates rows. Existing
+  // links are left alone — a recruiter who has already curated a candidate
+  // shouldn't have their state overwritten by a re-import.
+  importStatus?: ImportStatusValue;
 }): Promise<CommitResult> {
+  const importStatus: ImportStatusValue =
+    args.importStatus ?? "needs_update";
   const [batch] = await db
     .insert(importBatches)
     .values({
@@ -98,20 +107,26 @@ export async function commitImport(args: {
         candidateId: match.candidateId,
         primaryRecruiterId: args.uploadedBy ?? null,
         sourceUrl: candidate.linkedinUrl ?? candidate.resumeUrl ?? null,
+        importStatus,
       })
       .onConflictDoNothing({
         target: [accountCandidates.accountId, accountCandidates.candidateId],
       })
-      .returning({ id: accountCandidates.id });
+      .returning({ id: accountCandidates.id, importStatus: accountCandidates.importStatus });
 
     let accountCandidateId: string;
+    let linkImportStatus: ImportStatusValue;
     if (accountCandidate) {
       accountCandidateId = accountCandidate.id;
+      linkImportStatus = accountCandidate.importStatus as ImportStatusValue;
     } else {
       // Existing link — keep it untouched (preserves the existing primary
-      // recruiter and status).
+      // recruiter, status, and import status).
       const [existing] = await db
-        .select({ id: accountCandidates.id })
+        .select({
+          id: accountCandidates.id,
+          importStatus: accountCandidates.importStatus,
+        })
         .from(accountCandidates)
         .where(
           and(
@@ -121,6 +136,7 @@ export async function commitImport(args: {
         )
         .limit(1);
       accountCandidateId = existing.id;
+      linkImportStatus = existing.importStatus as ImportStatusValue;
     }
 
     insertedAccountCandidateIds.push(accountCandidateId);
@@ -155,6 +171,7 @@ export async function commitImport(args: {
       email: candidate.email,
       location: candidate.location,
       matchStrength: match.strength,
+      importStatus: linkImportStatus,
     });
   }
 

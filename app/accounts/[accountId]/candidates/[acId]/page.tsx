@@ -17,6 +17,8 @@ import { Nav } from "@/components/Nav";
 import { ResumeUpload } from "@/components/ResumeUpload";
 import { ResumeCards } from "@/components/ResumeCards";
 import { CollaboratorsForm } from "@/components/CollaboratorsForm";
+import { ImportStatusSelect } from "@/components/ImportStatusSelect";
+import type { ImportStatusValue } from "@/lib/import/commit";
 
 export const dynamic = "force-dynamic";
 
@@ -208,6 +210,18 @@ export default async function AccountCandidateDetail({
                 <dd className="mt-0.5">{ac.submissionState}</dd>
               </div>
             </dl>
+            <div className="mt-3">
+              <div className="text-xs uppercase tracking-wide text-slate-500">
+                Import status
+              </div>
+              <div className="mt-1">
+                <ImportStatusSelect
+                  accountId={accountId}
+                  acId={ac.id}
+                  initialValue={ac.importStatus as ImportStatusValue}
+                />
+              </div>
+            </div>
             {ac.fitSummary && (
               <p className="mt-3 whitespace-pre-wrap text-slate-700">
                 {ac.fitSummary}

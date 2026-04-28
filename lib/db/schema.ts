@@ -51,6 +51,12 @@ export const submissionStateEnum = pgEnum("submission_state", [
   "declined",
 ]);
 
+export const importStatusEnum = pgEnum("import_status", [
+  "complete",
+  "needs_qc",
+  "needs_update",
+]);
+
 export const identifierKindEnum = pgEnum("identifier_kind", [
   "linkedin",
   "email",
@@ -74,6 +80,25 @@ export const scoreLabelEnum = pgEnum("score_label", [
   "good",
   "fair",
   "poor",
+]);
+
+export const recommendationEnum = pgEnum("recommendation", [
+  "advance",
+  "review_manually",
+  "hold",
+  "reject",
+]);
+
+export const confidenceEnum = pgEnum("confidence", [
+  "high",
+  "medium",
+  "low",
+]);
+
+export const gateStatusEnum = pgEnum("gate_status", [
+  "meets",
+  "borderline",
+  "misses",
 ]);
 
 export const assessmentStatusEnum = pgEnum("assessment_status", [
@@ -151,6 +176,39 @@ export const accounts = pgTable(
   (t) => ({
     orgSlug: unique("accounts_org_slug").on(t.orgId, t.slug),
     orgIdx: index("accounts_org_idx").on(t.orgId),
+  }),
+);
+
+export type ScoringFactorDefinition = {
+  key: string;
+  label: string;
+  weight: number;
+  description: string;
+};
+
+export type ScoringRulesConfig = {
+  methodology: string;
+  factors: ScoringFactorDefinition[];
+};
+
+export const scoringRules = pgTable(
+  "scoring_rules",
+  {
+    id: id(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    methodology: text("methodology").notNull().default(""),
+    factors: jsonb("factors").$type<ScoringFactorDefinition[]>().notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => ({
+    uniquePerAccount: unique("scoring_rules_account_unique").on(t.accountId),
+    byAccount: index("scoring_rules_account_idx").on(t.accountId),
   }),
 );
 
@@ -253,6 +311,9 @@ export const accountCandidates = pgTable(
     submissionState: submissionStateEnum("submission_state")
       .notNull()
       .default("none"),
+    importStatus: importStatusEnum("import_status")
+      .notNull()
+      .default("needs_update"),
     notes: text("notes"),
     fitSummary: text("fit_summary"),
     sourceUrl: text("source_url"),
@@ -509,10 +570,19 @@ export const assessments = pgTable(
     promptVersion: text("prompt_version").notNull(),
     score: numeric("score", { precision: 5, scale: 2 }),
     label: scoreLabelEnum("label"),
+    recommendation: recommendationEnum("recommendation"),
+    confidence: confidenceEnum("confidence"),
+    gateStatus: gateStatusEnum("gate_status"),
+    totalYears: numeric("total_years", { precision: 5, scale: 2 }),
+    relevantYears: numeric("relevant_years", { precision: 5, scale: 2 }),
     strengths: jsonb("strengths").$type<string[]>(),
     gaps: jsonb("gaps").$type<string[]>(),
+    redFlags: jsonb("red_flags").$type<string[]>(),
+    missingInfo: jsonb("missing_info").$type<string[]>(),
     factorScores: jsonb("factor_scores").$type<FactorScores>(),
     reasoningSummary: text("reasoning_summary"),
+    clientSubmitText: text("client_submit_text"),
+    clientRejectText: text("client_reject_text"),
     rawResponse: jsonb("raw_response"),
     tokensIn: integer("tokens_in"),
     tokensOut: integer("tokens_out"),
@@ -537,15 +607,7 @@ export const assessments = pgTable(
   }),
 );
 
-export type FactorScores = {
-  skillsMatch: FactorResult;
-  yearsExperience: FactorResult;
-  titleSeniority: FactorResult;
-  industryDomain: FactorResult;
-  qualifications: FactorResult;
-  locationConstraint: FactorResult;
-  evidenceStrength: FactorResult;
-};
+export type FactorScores = Record<string, FactorResult>;
 
 export type FactorResult = {
   score: number;

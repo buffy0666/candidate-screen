@@ -7,6 +7,8 @@ import {
 } from "@/lib/db/schema";
 import { requireAdmin } from "@/lib/auth/context";
 import { Nav } from "@/components/Nav";
+import { ImportStatusPill } from "@/components/ImportStatusPill";
+import type { ImportStatusValue } from "@/lib/import/commit";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +26,18 @@ export default async function RepositoryPage() {
       accountCount: sql<number>`(
         SELECT COUNT(*)::int FROM ${accountCandidates}
         WHERE ${accountCandidates.candidateId} = ${candidates.id}
+      )`,
+      // Worst import status across this candidate's account links. Sort key
+      // is needs_update > needs_qc > complete so a single bad link surfaces.
+      worstImportStatus: sql<ImportStatusValue | null>`(
+        SELECT ${accountCandidates.importStatus} FROM ${accountCandidates}
+        WHERE ${accountCandidates.candidateId} = ${candidates.id}
+        ORDER BY CASE ${accountCandidates.importStatus}
+          WHEN 'needs_update' THEN 0
+          WHEN 'needs_qc' THEN 1
+          ELSE 2
+        END
+        LIMIT 1
       )`,
     })
     .from(candidates)
@@ -50,6 +64,7 @@ export default async function RepositoryPage() {
                 <th className="px-4 py-2">Location</th>
                 <th className="px-4 py-2">Email</th>
                 <th className="px-4 py-2">Accounts</th>
+                <th className="px-4 py-2">Import status</th>
                 <th className="px-4 py-2">Added</th>
               </tr>
             </thead>
@@ -68,6 +83,13 @@ export default async function RepositoryPage() {
                   <td className="px-4 py-2">{c.location ?? "—"}</td>
                   <td className="px-4 py-2">{c.email ?? "—"}</td>
                   <td className="px-4 py-2">{c.accountCount}</td>
+                  <td className="px-4 py-2">
+                    {c.worstImportStatus ? (
+                      <ImportStatusPill value={c.worstImportStatus} />
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                  </td>
                   <td className="px-4 py-2 text-slate-500">
                     {c.createdAt.toISOString().slice(0, 10)}
                   </td>
@@ -75,7 +97,7 @@ export default async function RepositoryPage() {
               ))}
               {!rows.length && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                     No candidates yet. Imports under any account populate this list.
                   </td>
                 </tr>

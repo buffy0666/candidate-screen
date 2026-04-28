@@ -67,6 +67,9 @@ export function Nav({ account, isAdmin }: NavProps) {
               >
                 Assessments
               </Link>
+              <Link href={`/accounts/${account.id}/rules`} className={navLinkClass}>
+                Rules
+              </Link>
             </>
           )}
         </div>

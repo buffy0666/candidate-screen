@@ -7,21 +7,37 @@ export const FactorResultSchema = z.object({
   applicable: z.boolean().default(true),
 });
 
-export const FactorScoresSchema = z.object({
-  skillsMatch: FactorResultSchema,
-  yearsExperience: FactorResultSchema,
-  titleSeniority: FactorResultSchema,
-  industryDomain: FactorResultSchema,
-  qualifications: FactorResultSchema,
-  locationConstraint: FactorResultSchema,
-  evidenceStrength: FactorResultSchema,
-});
+export const FactorScoresSchema = z.record(FactorResultSchema).refine(
+  (value) => Object.keys(value).length > 0,
+  "At least one factor score is required",
+);
+
+export const RecommendationSchema = z.enum([
+  "advance",
+  "review_manually",
+  "hold",
+  "reject",
+]);
+export type Recommendation = z.infer<typeof RecommendationSchema>;
+
+export const ConfidenceSchema = z.enum(["high", "medium", "low"]);
+export type Confidence = z.infer<typeof ConfidenceSchema>;
+
+export const GateStatusSchema = z.enum(["meets", "borderline", "misses"]);
+export type GateStatus = z.infer<typeof GateStatusSchema>;
 
 export const ScoringResultSchema = z.object({
   factorScores: FactorScoresSchema,
-  strengths: z.array(z.string()).max(10),
-  gaps: z.array(z.string()).max(10),
+  recommendation: RecommendationSchema,
+  confidence: ConfidenceSchema,
+  gateStatus: GateStatusSchema,
+  strengths: z.array(z.string()).max(10).default([]),
+  gaps: z.array(z.string()).max(10).default([]),
+  redFlags: z.array(z.string()).max(10).default([]),
+  missingInfo: z.array(z.string()).max(10).default([]),
   reasoningSummary: z.string().max(2000),
+  clientSubmitText: z.string().max(3000),
+  clientRejectText: z.string().max(3000),
 });
 
 export type ScoringResult = z.infer<typeof ScoringResultSchema>;

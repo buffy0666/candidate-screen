@@ -8,8 +8,23 @@ import {
 } from "@/lib/db/schema";
 import { getProvider } from "@/lib/ai/factory";
 import { aggregateScore, labelForScore } from "./rubric";
-import type { ParsedJD, ResumeProfile } from "@/lib/db/schema";
+import { getScoringRulesForAccount } from "./rules";
+import type {
+  ParsedJD,
+  ResumeProfile,
+  ResumeExperienceItem,
+} from "@/lib/db/schema";
 import { buildScoringText } from "@/lib/parsing/linkedin-text";
+import {
+  buildJdAnchor,
+  relevantWorkMonthsAgainstJd,
+  totalWorkMonths,
+} from "@/lib/parsing/experience-stats";
+import type {
+  Confidence,
+  Recommendation,
+  GateStatus,
+} from "@/lib/ai/schemas";
 
 const DEFAULT_CONCURRENCY = 5;
 
@@ -31,7 +46,17 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-async function latestResumeText(candidateId: string): Promise<string | null> {
+// Pull the structured profile alongside extracted text. Scoring uses the
+// LinkedIn-prioritised text view when available so social context can't
+// dominate, and feeds parsed experience items into deterministic year math
+// + the model prompt.
+type LatestResume = {
+  text: string | null;
+  profile: ResumeProfile | null;
+  sourceKind: string;
+};
+
+async function latestResume(candidateId: string): Promise<LatestResume | null> {
   const rows = await db
     .select({
       text: resumes.extractedText,
@@ -44,14 +69,73 @@ async function latestResumeText(candidateId: string): Promise<string | null> {
     .limit(1);
   const row = rows[0];
   if (!row) return null;
-  // For LinkedIn-derived profiles we feed the model a prioritised view that
-  // puts core sections first and labels posts/comments as lower-confidence
-  // social context, so engagement noise can't dominate scoring.
+
+  let text = row.text;
   if (row.sourceKind === "linkedin_text" && row.profile) {
     const built = buildScoringText(row.profile as ResumeProfile);
-    if (built) return built;
+    if (built) text = built;
   }
-  return row.text ?? null;
+  return {
+    text: text ?? null,
+    profile: (row.profile as ResumeProfile | null) ?? null,
+    sourceKind: row.sourceKind,
+  };
+}
+
+// 0–100 evidence-strength heuristic. Inputs are deliberately deterministic so
+// that two reviewers see the same number for the same data.
+function evidenceStrength(args: {
+  resumeText: string | null;
+  experienceItems: ResumeExperienceItem[] | null | undefined;
+  hasResume: boolean;
+}): number {
+  let s = 0;
+  if (args.hasResume) s += 25;
+  const len = (args.resumeText ?? "").length;
+  if (len >= 8000) s += 35;
+  else if (len >= 3000) s += 25;
+  else if (len >= 1000) s += 15;
+  else if (len >= 300) s += 8;
+  const items = args.experienceItems ?? [];
+  if (items.length >= 4) s += 25;
+  else if (items.length >= 2) s += 18;
+  else if (items.length >= 1) s += 10;
+  const datedItems = items.filter((it) => /\d{4}/.test(it.dates ?? "")).length;
+  if (items.length > 0) {
+    const ratio = datedItems / items.length;
+    s += Math.round(ratio * 15);
+  }
+  return Math.min(100, s);
+}
+
+function confidenceCeiling(es: number, hasResume: boolean): Confidence {
+  if (!hasResume) return "low";
+  if (es >= 70) return "high";
+  if (es >= 45) return "medium";
+  return "low";
+}
+
+// Confidence comes back from the model. Clamp to the deterministic ceiling so
+// a confident-sounding LLM can't overstate certainty when the evidence is
+// thin.
+const CONF_RANK: Record<Confidence, number> = { low: 0, medium: 1, high: 2 };
+function clampConfidence(model: Confidence, ceiling: Confidence): Confidence {
+  return CONF_RANK[model] <= CONF_RANK[ceiling] ? model : ceiling;
+}
+
+// Recommendation is reconciled with the gate. A "misses" gate cannot result
+// in "advance"; an "advance" with poor score cannot stand. We keep the
+// model's call when consistent and clamp otherwise.
+function reconcileRecommendation(args: {
+  modelRec: Recommendation;
+  gate: GateStatus;
+  score: number;
+}): Recommendation {
+  if (args.gate === "misses") {
+    return args.modelRec === "reject" ? "reject" : "hold";
+  }
+  if (args.modelRec === "advance" && args.score < 60) return "review_manually";
+  return args.modelRec;
 }
 
 export async function scoreCandidateAgainstJd(args: {
@@ -62,6 +146,7 @@ export async function scoreCandidateAgainstJd(args: {
   importBatchId?: string;
 }) {
   const provider = await getProvider();
+  const rules = await getScoringRulesForAccount(args.accountId);
 
   const [candidate] = await db
     .select()
@@ -87,7 +172,25 @@ export async function scoreCandidateAgainstJd(args: {
       .where(eq(jobDescriptions.id, jd.id));
   }
 
-  const resumeText = await latestResumeText(candidate.id);
+  const resume = await latestResume(candidate.id);
+  const experienceItems = resume?.profile?.experienceItems ?? null;
+  const headline = resume?.profile?.headline ?? null;
+
+  // Deterministic facts the model sees as ground truth.
+  const totalMonths = totalWorkMonths(experienceItems);
+  const anchor = buildJdAnchor({ title: jd.title, parsed });
+  const relevantMonths = relevantWorkMonthsAgainstJd(
+    experienceItems,
+    anchor.tokens,
+  );
+  const totalYears = totalMonths != null ? totalMonths / 12 : null;
+  const relevantYears = relevantMonths != null ? relevantMonths / 12 : null;
+  const es = evidenceStrength({
+    resumeText: resume?.text ?? null,
+    experienceItems,
+    hasResume: !!resume?.text,
+  });
+  const ceiling = confidenceCeiling(es, !!resume?.text);
 
   const result = await provider.scoreCandidate({
     jd: { title: jd.title, rawText: jd.rawText, parsed },
@@ -99,12 +202,30 @@ export async function scoreCandidateAgainstJd(args: {
         ? Number(candidate.yearsExperience)
         : null,
       location: candidate.location,
-      resumeText,
+      resumeText: resume?.text ?? null,
+      experienceItems,
+      headline,
+      resumeSourceKind: resume?.sourceKind ?? null,
     },
+    derived: {
+      totalYears,
+      relevantYears,
+      relevanceAnchor: anchor.label,
+      evidenceStrength: es,
+      confidenceCeiling: ceiling,
+    },
+    rules,
   });
 
-  const score = aggregateScore(result.value.factorScores);
+  const score = aggregateScore(result.value.factorScores, rules.factors);
   const label = labelForScore(score);
+
+  const clampedConfidence = clampConfidence(result.value.confidence, ceiling);
+  const reconciledRec = reconcileRecommendation({
+    modelRec: result.value.recommendation,
+    gate: result.value.gateStatus,
+    score,
+  });
 
   const existing = await db
     .select({ id: assessments.id })
@@ -129,10 +250,20 @@ export async function scoreCandidateAgainstJd(args: {
     promptVersion: result.meta.promptVersion,
     score: String(score),
     label,
+    recommendation: reconciledRec,
+    confidence: clampedConfidence,
+    gateStatus: result.value.gateStatus,
+    totalYears: totalYears != null ? String(totalYears.toFixed(2)) : null,
+    relevantYears:
+      relevantYears != null ? String(relevantYears.toFixed(2)) : null,
     strengths: result.value.strengths,
     gaps: result.value.gaps,
+    redFlags: result.value.redFlags,
+    missingInfo: result.value.missingInfo,
     factorScores: result.value.factorScores,
     reasoningSummary: result.value.reasoningSummary,
+    clientSubmitText: result.value.clientSubmitText,
+    clientRejectText: result.value.clientRejectText,
     rawResponse: result.meta.rawResponse as object,
     tokensIn: result.meta.tokensIn,
     tokensOut: result.meta.tokensOut,
@@ -149,14 +280,14 @@ export async function scoreCandidateAgainstJd(args: {
       .update(assessments)
       .set(row)
       .where(eq(assessments.id, existing[0].id));
-    return { id: existing[0].id, score, label };
+    return { id: existing[0].id, score, label, recommendation: reconciledRec };
   }
 
   const [inserted] = await db
     .insert(assessments)
     .values(row)
     .returning({ id: assessments.id });
-  return { id: inserted.id, score, label };
+  return { id: inserted.id, score, label, recommendation: reconciledRec };
 }
 
 export async function scoreBatch(args: {

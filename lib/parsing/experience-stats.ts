@@ -185,6 +185,61 @@ export function relevantWorkMonths(
   return totalMonthsUnion(ranges);
 }
 
+// JD-anchored relevance — combines the JD title with its required-skill /
+// qualification / domain tokens so the relevance check is grounded in the
+// JOB's needs rather than the candidate's current title.
+export function buildJdAnchor(jd: {
+  title: string;
+  parsed: {
+    requiredSkills?: string[];
+    domains?: string[];
+    qualifications?: string[];
+  };
+}): { tokens: Set<string>; label: string } {
+  const tokens = new Set<string>();
+  const addAll = (s: string | undefined) => {
+    if (!s) return;
+    for (const t of tokensFromTitle(s)) tokens.add(t);
+  };
+  addAll(jd.title);
+  for (const s of jd.parsed.requiredSkills ?? []) addAll(s);
+  for (const s of jd.parsed.domains ?? []) addAll(s);
+  for (const s of jd.parsed.qualifications ?? []) addAll(s);
+  // Label that gets surfaced to the model + UI: the JD title plus the
+  // strongest distinguishing tokens we used.
+  return { tokens, label: jd.title };
+}
+
+export function relevantWorkMonthsAgainstJd(
+  items: ResumeExperienceItem[] | undefined | null,
+  anchorTokens: Set<string>,
+  now: Date = new Date(),
+): number | null {
+  if (!items?.length) return null;
+  if (!anchorTokens.size) return null;
+  const ranges: DateRange[] = [];
+  for (const it of items) {
+    const r = parseDateRange(it.dates ?? "", now);
+    if (!r) continue;
+    // Look for token overlap in title AND description — a candidate whose
+    // title is generic ("Manager") but whose description is full of the JD's
+    // required terms still counts as relevant. This matters precisely
+    // because the user asked us to anchor on JD requirements, not titles.
+    const haystack = `${it.title ?? ""}\n${it.description ?? ""}`;
+    const hayTokens = tokensFromTitle(haystack);
+    let overlap = false;
+    for (const tok of hayTokens) {
+      if (anchorTokens.has(tok)) {
+        overlap = true;
+        break;
+      }
+    }
+    if (overlap) ranges.push(r);
+  }
+  if (!ranges.length) return null;
+  return totalMonthsUnion(ranges);
+}
+
 // "8.5 yrs" / "11 mo" / "1 yr 3 mo" — tuned for compact dashboard cards.
 export function formatYears(months: number | null): string {
   if (months == null) return "—";
