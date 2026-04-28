@@ -1,28 +1,13 @@
 import Link from "next/link";
-import { eq, desc, sql } from "drizzle-orm";
+import { desc, eq, inArray, sql } from "drizzle-orm";
 import { notFound } from "next/navigation";
-import { db } from "@/lib/db/client";
-import {
-  accountCandidates,
-  candidates,
-  users,
-} from "@/lib/db/schema";
-import { requireSession, requireAccountAccess } from "@/lib/auth/context";
+import { CandidatesWorkbench, type CandidateWorkbenchRow } from "@/components/CandidatesWorkbench";
 import { Nav } from "@/components/Nav";
-import { ImportStatusPill } from "@/components/ImportStatusPill";
-import type { ImportStatusValue } from "@/lib/import/commit";
+import { requireAccountAccess, requireSession } from "@/lib/auth/context";
+import { db } from "@/lib/db/client";
+import { accountCandidates, candidates, resumes, users } from "@/lib/db/schema";
 
 export const dynamic = "force-dynamic";
-
-const STATUS_CLASS: Record<string, string> = {
-  new: "bg-slate-100 text-slate-700 border-slate-200",
-  sourced: "bg-blue-50 text-blue-700 border-blue-100",
-  screening: "bg-amber-50 text-amber-800 border-amber-100",
-  submitted: "bg-violet-50 text-violet-700 border-violet-100",
-  placed: "bg-emerald-50 text-emerald-700 border-emerald-100",
-  rejected: "bg-rose-50 text-rose-700 border-rose-100",
-  archived: "bg-slate-50 text-slate-500 border-slate-200",
-};
 
 export default async function AccountCandidatesPage({
   params,
@@ -48,12 +33,16 @@ export default async function AccountCandidatesPage({
       currentTitle: candidates.currentTitle,
       location: candidates.location,
       email: candidates.email,
+      phone: candidates.phone,
+      linkedinUrl: candidates.linkedinUrl,
       yearsExperience: candidates.yearsExperience,
       status: accountCandidates.status,
       outreachState: accountCandidates.outreachState,
       submissionState: accountCandidates.submissionState,
       importStatus: accountCandidates.importStatus,
       recruiterEmail: recruiterAlias.email,
+      candidateUpdatedAt: candidates.updatedAt,
+      accountCandidateUpdatedAt: accountCandidates.updatedAt,
     })
     .from(accountCandidates)
     .innerJoin(candidates, eq(candidates.id, accountCandidates.candidateId))
@@ -69,6 +58,77 @@ export default async function AccountCandidatesPage({
     .select({ count: sql<number>`count(*)::int` })
     .from(accountCandidates)
     .where(eq(accountCandidates.accountId, accountId));
+
+  const candidateIds = Array.from(new Set(rows.map((row) => row.candidateId)));
+
+  const resumeMetaRows = candidateIds.length
+    ? await db
+        .select({
+          candidateId: resumes.candidateId,
+          documentType: resumes.documentType,
+          isCurrent: resumes.isCurrent,
+          extractionStatus: resumes.extractionStatus,
+          topic: resumes.topic,
+          receivedAt: resumes.receivedAt,
+          createdAt: resumes.createdAt,
+        })
+        .from(resumes)
+        .where(inArray(resumes.candidateId, candidateIds))
+        .orderBy(desc(resumes.createdAt))
+    : [];
+
+  const latestDocByCandidate = new Map<string, (typeof resumeMetaRows)[number]>();
+  const currentResumeByCandidate = new Map<string, (typeof resumeMetaRows)[number]>();
+
+  for (const resumeRow of resumeMetaRows) {
+    if (!latestDocByCandidate.has(resumeRow.candidateId)) {
+      latestDocByCandidate.set(resumeRow.candidateId, resumeRow);
+    }
+    if (
+      resumeRow.documentType === "resume" &&
+      resumeRow.isCurrent &&
+      !currentResumeByCandidate.has(resumeRow.candidateId)
+    ) {
+      currentResumeByCandidate.set(resumeRow.candidateId, resumeRow);
+    }
+  }
+
+  const tableRows: CandidateWorkbenchRow[] = rows.map((row) => {
+    const latestDoc = latestDocByCandidate.get(row.candidateId);
+    const currentResume = currentResumeByCandidate.get(row.candidateId);
+    const latestStamp = [
+      row.candidateUpdatedAt,
+      row.accountCandidateUpdatedAt,
+      latestDoc?.createdAt ?? null,
+    ].reduce<Date | null>((latest, value) => {
+      if (!value) return latest;
+      if (!latest) return value;
+      return value > latest ? value : latest;
+    }, null);
+
+    return {
+      acId: row.acId,
+      candidateId: row.candidateId,
+      fullName: row.fullName,
+      currentTitle: row.currentTitle,
+      location: row.location,
+      email: row.email,
+      phone: row.phone,
+      linkedinUrl: row.linkedinUrl,
+      yearsExperience: row.yearsExperience,
+      status: row.status,
+      outreachState: row.outreachState,
+      submissionState: row.submissionState,
+      importStatus: row.importStatus,
+      recruiterEmail: row.recruiterEmail,
+      latestDocumentType: latestDoc?.documentType ?? null,
+      latestExtractionStatus: latestDoc?.extractionStatus ?? null,
+      latestTopic: latestDoc?.topic ?? null,
+      latestReceivedAt: latestDoc?.receivedAt ? latestDoc.receivedAt.toISOString() : null,
+      hasCurrentResume: Boolean(currentResume),
+      lastUpdatedAt: latestStamp ? latestStamp.toISOString() : null,
+    };
+  });
 
   return (
     <>
@@ -97,80 +157,12 @@ export default async function AccountCandidatesPage({
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card">
-          <table className="min-w-full divide-y divide-slate-100 text-sm">
-            <thead className="bg-slate-50/70 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-              <tr>
-                <th className="px-5 py-3">Name</th>
-                <th className="px-5 py-3">Title</th>
-                <th className="px-5 py-3">Location</th>
-                <th className="px-5 py-3">Years</th>
-                <th className="px-5 py-3">Status</th>
-                <th className="px-5 py-3">Import status</th>
-                <th className="px-5 py-3">Recruiter</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.map((c) => (
-                <tr key={c.acId} className="transition hover:bg-slate-50/60">
-                  <td className="px-5 py-3">
-                    <Link
-                      className="font-medium text-slate-900 hover:text-slate-700"
-                      href={`/accounts/${accountId}/candidates/${c.acId}`}
-                    >
-                      {c.fullName ?? "(no name)"}
-                    </Link>
-                    {c.email && (
-                      <div className="text-xs text-slate-500">{c.email}</div>
-                    )}
-                  </td>
-                  <td className="px-5 py-3 text-slate-700">
-                    {c.currentTitle ?? "—"}
-                  </td>
-                  <td className="px-5 py-3 text-slate-700">
-                    {c.location ?? "—"}
-                  </td>
-                  <td className="px-5 py-3 tabular-nums text-slate-700">
-                    {c.yearsExperience ?? "—"}
-                  </td>
-                  <td className="px-5 py-3">
-                    <span
-                      className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize ${
-                        STATUS_CLASS[c.status] ??
-                        "bg-slate-50 text-slate-600 border-slate-200"
-                      }`}
-                    >
-                      {c.status}
-                    </span>
-                  </td>
-                  <td className="px-5 py-3">
-                    <ImportStatusPill value={c.importStatus as ImportStatusValue} />
-                  </td>
-                  <td className="px-5 py-3 text-slate-600">
-                    {c.recruiterEmail ?? "—"}
-                  </td>
-                </tr>
-              ))}
-              {!rows.length && (
-                <tr>
-                  <td
-                    colSpan={7}
-                    className="px-5 py-12 text-center text-sm text-slate-500"
-                  >
-                    No candidates in this account yet.{" "}
-                    <Link
-                      href={`/accounts/${accountId}/imports/new`}
-                      className="font-medium text-slate-800 underline-offset-2 hover:underline"
-                    >
-                      Import candidates
-                    </Link>{" "}
-                    to get started.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <CandidatesWorkbench
+          accountId={accountId}
+          accountName={account.name}
+          totalCount={count}
+          rows={tableRows}
+        />
       </main>
     </>
   );
