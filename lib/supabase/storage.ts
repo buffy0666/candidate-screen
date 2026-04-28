@@ -28,3 +28,17 @@ export async function downloadResumeFile(
   const buf = new Uint8Array(await data.arrayBuffer());
   return { bytes: buf, mimeType: data.type };
 }
+
+export async function createResumeSignedUrl(
+  storagePath: string,
+  expiresInSeconds = 60 * 5,
+): Promise<string> {
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase.storage
+    .from(BUCKET)
+    .createSignedUrl(storagePath, expiresInSeconds);
+  if (error || !data?.signedUrl) {
+    throw error ?? new Error("signed url failed");
+  }
+  return data.signedUrl;
+}

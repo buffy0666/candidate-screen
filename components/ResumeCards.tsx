@@ -23,6 +23,13 @@ export type ResumeCardData = {
   rawText: string | null;
   extractedText: string | null;
   canRerun: boolean;
+  documentType: "resume" | "linkedin_text" | "bio_text";
+  isCurrent: boolean;
+  archivedAt: string | null;
+  receivedAt: string | null;
+  topic: string | null;
+  // Whether the file is downloadable (i.e. wasn't a local-only fallback).
+  fileAvailable: boolean;
 };
 
 export function ResumeCards({
@@ -36,14 +43,87 @@ export function ResumeCards({
   relevantAnchor?: string | null;
 }) {
   if (!resumes.length) {
-    return <p className="text-sm text-slate-500">No resume uploaded yet.</p>;
+    return <p className="text-sm text-slate-500">No documents uploaded yet.</p>;
   }
+
+  const current = resumes.filter(
+    (r) => r.documentType === "resume" && r.isCurrent,
+  );
+  const pastResumes = resumes.filter(
+    (r) => r.documentType === "resume" && !r.isCurrent,
+  );
+  const profileDocs = resumes.filter(
+    (r) => r.documentType === "linkedin_text" || r.documentType === "bio_text",
+  );
+
   return (
-    <div className="mt-3 space-y-4">
-      {resumes.map((r) => (
-        <ResumeCard key={r.id} resume={r} relevantAnchor={relevantAnchor} />
-      ))}
+    <div className="mt-3 space-y-6">
+      <DocSection
+        title="Current resume"
+        empty="No current resume on file."
+        items={current}
+        relevantAnchor={relevantAnchor}
+      />
+      {pastResumes.length > 0 && (
+        <DocSection
+          title="Past resumes"
+          items={pastResumes}
+          relevantAnchor={relevantAnchor}
+          collapsedByDefault
+        />
+      )}
+      {profileDocs.length > 0 && (
+        <DocSection
+          title="LinkedIn / Bio profile documents"
+          items={profileDocs}
+          relevantAnchor={relevantAnchor}
+        />
+      )}
     </div>
+  );
+}
+
+function DocSection({
+  title,
+  items,
+  empty,
+  relevantAnchor,
+  collapsedByDefault,
+}: {
+  title: string;
+  items: ResumeCardData[];
+  empty?: string;
+  relevantAnchor?: string | null;
+  collapsedByDefault?: boolean;
+}) {
+  const [open, setOpen] = useState(!collapsedByDefault);
+  return (
+    <section>
+      <header className="mb-2 flex items-center justify-between">
+        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          {title}
+        </h3>
+        {items.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            className="text-[11px] text-blue-700 hover:underline"
+          >
+            {open ? "Hide" : `Show ${items.length}`}
+          </button>
+        )}
+      </header>
+      {!items.length && empty && (
+        <p className="text-sm text-slate-500">{empty}</p>
+      )}
+      {open && items.length > 0 && (
+        <div className="space-y-4">
+          {items.map((r) => (
+            <ResumeCard key={r.id} resume={r} relevantAnchor={relevantAnchor} />
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -61,14 +141,47 @@ function ResumeCard({
     resume.mimeType.toLowerCase().includes("pdf") ||
     resume.originalFilename.toLowerCase().endsWith(".pdf");
 
+  const documentTypeLabel =
+    resume.documentType === "resume"
+      ? "Resume"
+      : resume.documentType === "linkedin_text"
+        ? "LinkedIn TXT"
+        : "Bio TXT";
+
   return (
     <article className="overflow-hidden rounded-lg border bg-white text-sm shadow-sm">
       {/* ---- Header strip ---- */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-slate-50 px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <span className="font-medium text-slate-900">
-            {resume.originalFilename}
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {resume.fileAvailable ? (
+            <a
+              href={`/api/resume/${resume.id}/file`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-blue-700 hover:underline"
+              title="Open stored file"
+            >
+              {resume.originalFilename}
+            </a>
+          ) : (
+            <span
+              className="font-medium text-slate-900"
+              title="File is not stored remotely. Re-upload to make it downloadable."
+            >
+              {resume.originalFilename}
+            </span>
+          )}
+          <DocTypePill type={resume.documentType} label={documentTypeLabel} />
+          {resume.documentType === "resume" && resume.isCurrent && (
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-800">
+              Current
+            </span>
+          )}
+          {resume.documentType === "resume" && !resume.isCurrent && (
+            <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-600">
+              Archived
+            </span>
+          )}
           <SourceBadge kind={resume.sourceKind} />
         </div>
         <div className="flex flex-wrap items-center justify-end gap-3 text-xs text-slate-500">
@@ -79,6 +192,23 @@ function ResumeCard({
           <ResumeRerunButton resumeId={resume.id} canRerun={resume.canRerun} isPdf={isPdf} />
         </div>
       </header>
+
+      {(resume.receivedAt || resume.topic) && (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b bg-white px-4 py-2 text-xs text-slate-600">
+          {resume.receivedAt && (
+            <span>
+              <span className="font-medium text-slate-500">Received: </span>
+              {formatDate(resume.receivedAt)}
+            </span>
+          )}
+          {resume.topic && (
+            <span>
+              <span className="font-medium text-slate-500">Topic: </span>
+              {resume.topic}
+            </span>
+          )}
+        </div>
+      )}
 
       {resume.extractionError && (
         <p className="border-b bg-amber-50 px-4 py-2 text-xs text-amber-800">
@@ -790,6 +920,34 @@ function StatusPill({ status }: { status: "pending" | "ok" | "failed" }) {
       {status}
     </span>
   );
+}
+
+function DocTypePill({
+  type,
+  label,
+}: {
+  type: ResumeCardData["documentType"];
+  label: string;
+}) {
+  const cls =
+    type === "resume"
+      ? "border-blue-200 bg-blue-50 text-blue-800"
+      : type === "linkedin_text"
+        ? "border-violet-200 bg-violet-50 text-violet-800"
+        : "border-amber-200 bg-amber-50 text-amber-800";
+  return (
+    <span
+      className={`rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${cls}`}
+    >
+      {label}
+    </span>
+  );
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toISOString().slice(0, 10);
 }
 
 function SourceBadge({ kind }: { kind: string }) {

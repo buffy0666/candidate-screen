@@ -11,6 +11,11 @@ import { totalWorkMonths } from "./experience-stats";
 
 export type ExtractedCandidateFields = {
   full_name?: string;
+  // Confidence the parser assigns to `full_name`. Downstream code uses this
+  // to decide whether to populate the canonical candidate name field — at
+  // "low" confidence we deliberately leave it blank rather than stamp a
+  // section label or filename guess onto the candidate record.
+  full_name_confidence?: "high" | "medium" | "low";
   first_name?: string;
   last_name?: string;
   email?: string;
@@ -21,6 +26,67 @@ export type ExtractedCandidateFields = {
   years_experience?: string;
   notes?: string;
 };
+
+// Section-label rejector used by every name-detection path. Mirrors the
+// list inside linkedin-text.ts but kept local so PDF/HTML/TXT name guesses
+// also benefit without importing the LinkedIn-specific helpers.
+const SECTION_LABEL_RE = new RegExp(
+  "^(?:" +
+    [
+      "top skills",
+      "skills",
+      "experience",
+      "work experience",
+      "professional experience",
+      "education",
+      "certifications",
+      "licenses\\s*&\\s*certifications",
+      "licenses and certifications",
+      "licenses",
+      "credentials",
+      "accreditations",
+      "about",
+      "summary",
+      "objective",
+      "profile",
+      "contact",
+      "contact info",
+      "contact information",
+      "recommendations",
+      "people you may know",
+      "people also viewed",
+      "people also followed",
+      "interests",
+      "projects",
+      "courses",
+      "honors",
+      "honors\\s*&\\s*awards",
+      "awards",
+      "publications",
+      "volunteering",
+      "volunteer experience",
+      "languages",
+      "featured",
+      "activity",
+      "posts",
+      "comments",
+      "open to",
+      "open to work",
+      "show all",
+      "show more",
+      "show less",
+      "curriculum vitae",
+      "resume",
+      "cv",
+    ].join("|") +
+    ")$",
+  "i",
+);
+
+function isSectionLabel(s: string): boolean {
+  if (!s) return false;
+  return SECTION_LABEL_RE.test(s.trim());
+}
 
 const EMAIL_RE =
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
@@ -70,7 +136,16 @@ function fillFromLinkedInProfile(
   out: ExtractedCandidateFields,
   profile: LinkedInProfile,
 ) {
-  if (profile.name && !out.full_name) out.full_name = profile.name.trim();
+  if (profile.name && !out.full_name && !isSectionLabel(profile.name)) {
+    // Trust the LinkedIn header parser's confidence label. If it didn't
+    // attach one, default to medium — better than promoting a low-confidence
+    // guess silently.
+    const conf = profile.nameConfidence ?? "medium";
+    if (conf !== "low") {
+      out.full_name = profile.name.trim();
+      out.full_name_confidence = conf;
+    }
+  }
   if (profile.location && !out.location) out.location = profile.location.trim();
 
   // Headline is often "Title at Company" or just a title. Prefer the most
@@ -97,7 +172,10 @@ function fillFromText(out: ExtractedCandidateFields, text: string) {
   // First non-empty line is often the candidate's name on PDF resumes.
   if (!out.full_name) {
     const guess = guessNameFromTopOfDocument(text);
-    if (guess) out.full_name = guess;
+    if (guess) {
+      out.full_name = guess.name;
+      out.full_name_confidence = guess.confidence;
+    }
   }
 
   if (!out.email) {
@@ -126,20 +204,35 @@ function fillFromText(out: ExtractedCandidateFields, text: string) {
   }
 }
 
-function guessNameFromTopOfDocument(text: string): string | undefined {
+function guessNameFromTopOfDocument(
+  text: string,
+):
+  | { name: string; confidence: "high" | "medium" | "low" }
+  | undefined {
   const lines = text.split(/\r?\n/, 30);
+  let nonBlankSeen = 0;
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) continue;
-    if (line.length > 80) continue;
+    nonBlankSeen += 1;
+    if (line.length < 3 || line.length > 80) continue;
     if (/[@\d]/.test(line)) continue;
-    if (/^(curriculum vitae|resume|cv)$/i.test(line)) continue;
+    if (isSectionLabel(line)) continue;
     const words = line.split(/\s+/);
     if (words.length < 2 || words.length > 5) continue;
+    const upperRatio =
+      line.replace(/[^A-Za-z]/g, "").length === 0
+        ? 0
+        : (line.match(/[A-Z]/g)?.length ?? 0) /
+          line.replace(/[^A-Za-z]/g, "").length;
+    if (upperRatio > 0.85 && line.length > 14) continue;
     const capWords = words.filter((w) => /^[A-Z][\p{L}'’.\-]+/u.test(w));
-    if (capWords.length >= Math.max(2, words.length - 1)) {
-      return line;
-    }
+    if (capWords.length < Math.max(2, words.length - 1)) continue;
+    // First few non-blank lines is "high"; anything later we treat as
+    // "medium" because by then we may be inside a section header instead.
+    const confidence: "high" | "medium" =
+      nonBlankSeen <= 2 ? "high" : "medium";
+    return { name: line, confidence };
   }
   return undefined;
 }

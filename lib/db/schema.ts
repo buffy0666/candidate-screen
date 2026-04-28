@@ -10,6 +10,7 @@ import {
   index,
   pgEnum,
   primaryKey,
+  boolean,
 } from "drizzle-orm/pg-core";
 
 // ---------- enums ----------
@@ -55,6 +56,12 @@ export const importStatusEnum = pgEnum("import_status", [
   "complete",
   "needs_qc",
   "needs_update",
+]);
+
+export const documentTypeEnum = pgEnum("document_type", [
+  "resume",
+  "linkedin_text",
+  "bio_text",
 ]);
 
 export const identifierKindEnum = pgEnum("identifier_kind", [
@@ -251,6 +258,20 @@ export const candidates = pgTable(
     desiredSalary: numeric("desired_salary", { precision: 12, scale: 2 }),
     notes: text("notes"),
     resumeUrl: text("resume_url"),
+    // Canonical short-form professional summary (free-text, recruiter-curated).
+    summary: text("summary"),
+    // Canonical structured profile data — skills, certifications, education,
+    // experience items, etc. Parser can refresh selected sub-fields, but
+    // recruiter edits set the corresponding key in `manualEdits` so later
+    // weak parser output never overwrites curated values.
+    profile: jsonb("profile").$type<ResumeProfile | null>(),
+    // Per-field manual-edit tracker. A truthy entry means a recruiter has
+    // edited that field, so refresh logic must not overwrite it from a
+    // parser update unless the new evidence is much stronger.
+    manualEdits: jsonb("manual_edits")
+      .$type<Record<string, boolean>>()
+      .notNull()
+      .default({}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -454,6 +475,26 @@ export const resumes = pgTable(
     // LinkedInProfile so it can evolve without a migration.
     profile: jsonb("profile").$type<ResumeProfile | null>(),
     sourceKind: text("source_kind").notNull().default("unknown"),
+    // What the recruiter said this document IS, separate from sourceKind
+    // (which is purely the file format). Drives whether we treat it as the
+    // primary resume artifact or as profile-text enrichment.
+    documentType: documentTypeEnum("document_type")
+      .notNull()
+      .default("resume"),
+    // Recruiter-supplied date the document was received from the candidate
+    // (often distinct from the upload timestamp).
+    receivedAt: timestamp("received_at", { withTimezone: true }),
+    // Free-text topic / target position for tailored resumes ("Director of
+    // Product, Acme") or related JD context.
+    topic: text("topic"),
+    // True for the single current/primary resume per candidate. Old current
+    // resumes are demoted (false) on replace, never deleted.
+    isCurrent: boolean("is_current").notNull().default(false),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    supersedesResumeId: uuid("supersedes_resume_id"),
+    // Hash of the cleaned text — used for cheap "did we already see this?"
+    // dedup when refreshing canonical fields from a re-uploaded document.
+    contentHash: text("content_hash"),
     extractionStatus: extractionStatusEnum("extraction_status")
       .notNull()
       .default("pending"),
@@ -469,6 +510,7 @@ export const resumes = pgTable(
       t.candidateId,
       t.createdAt,
     ),
+    currentIdx: index("resumes_current_idx").on(t.candidateId, t.isCurrent),
   }),
 );
 

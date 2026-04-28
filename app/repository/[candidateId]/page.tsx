@@ -231,6 +231,12 @@ export default async function CanonicalCandidate({
               rawText: r.rawText,
               extractedText: r.extractedText,
               canRerun: !r.storagePath.startsWith("local/"),
+              documentType: r.documentType,
+              isCurrent: r.isCurrent,
+              archivedAt: r.archivedAt ? r.archivedAt.toISOString() : null,
+              receivedAt: r.receivedAt ? r.receivedAt.toISOString() : null,
+              topic: r.topic,
+              fileAvailable: !r.storagePath.startsWith("local/"),
             }))}
           />
         </section>

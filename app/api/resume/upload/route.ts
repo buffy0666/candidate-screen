@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import crypto from "node:crypto";
 import { eq, and, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import {
@@ -9,10 +10,14 @@ import {
 } from "@/lib/db/schema";
 import { uploadResumeFile } from "@/lib/supabase/storage";
 import { extractResume } from "@/lib/parsing/resume";
+import { refreshCandidateFromExtraction } from "@/lib/import/refresh-candidate";
 import { requireSession } from "@/lib/auth/context";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+
+type DocumentType = "resume" | "linkedin_text" | "bio_text";
+type ReplaceMode = "keep_new" | "replace_current";
 
 export async function POST(req: NextRequest) {
   const session = await requireSession();
@@ -24,6 +29,11 @@ export async function POST(req: NextRequest) {
     return new NextResponse("missing fields", { status: 400 });
   }
 
+  const documentType = parseDocumentType(form.get("documentType"));
+  const replaceMode = parseReplaceMode(form.get("replaceMode"));
+  const topic = sanitizeTopic(form.get("topic"));
+  const receivedAt = parseReceivedAt(form.get("receivedAt"));
+
   const [candidate] = await db
     .select({ id: candidates.id, orgId: candidates.orgId })
     .from(candidates)
@@ -33,7 +43,6 @@ export async function POST(req: NextRequest) {
     return new NextResponse("not found", { status: 404 });
   }
 
-  // Non-admins must share at least one account with this candidate.
   if (session.role !== "admin") {
     const links = await db
       .select({ accountId: accountCandidates.accountId })
@@ -60,6 +69,40 @@ export async function POST(req: NextRequest) {
 
   const bytes = new Uint8Array(await file.arrayBuffer());
   const mimeType = file.type || inferMime(file.name);
+  const contentHash = crypto.createHash("sha256").update(bytes).digest("hex");
+
+  // Determine current/archive flags up front so a single transactional
+  // update keeps history coherent. Resumes:
+  //   - first resume → isCurrent=true
+  //   - keep_new + existing current → new resume is NOT current (history)
+  //   - replace_current → new resume is current; old current becomes archived
+  // LinkedIn / bio_text: never current.
+  let supersedesResumeId: string | null = null;
+  let demoteCurrent = false;
+  let willBeCurrent = false;
+
+  if (documentType === "resume") {
+    const [existingCurrent] = await db
+      .select({ id: resumes.id })
+      .from(resumes)
+      .where(
+        and(
+          eq(resumes.candidateId, candidateId),
+          eq(resumes.isCurrent, true),
+        ),
+      )
+      .limit(1);
+
+    if (!existingCurrent) {
+      willBeCurrent = true;
+    } else if (replaceMode === "replace_current") {
+      willBeCurrent = true;
+      demoteCurrent = true;
+      supersedesResumeId = existingCurrent.id;
+    } else {
+      willBeCurrent = false;
+    }
+  }
 
   let storagePath = "";
   try {
@@ -75,6 +118,17 @@ export async function POST(req: NextRequest) {
     console.warn("supabase upload failed — proceeding with extraction only", err);
   }
 
+  if (demoteCurrent && supersedesResumeId) {
+    await db
+      .update(resumes)
+      .set({
+        isCurrent: false,
+        archivedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(resumes.id, supersedesResumeId));
+  }
+
   const [row] = await db
     .insert(resumes)
     .values({
@@ -83,6 +137,12 @@ export async function POST(req: NextRequest) {
       mimeType,
       originalFilename: file.name,
       extractionStatus: "pending",
+      documentType,
+      receivedAt,
+      topic,
+      isCurrent: willBeCurrent,
+      supersedesResumeId,
+      contentHash,
     })
     .returning({ id: resumes.id });
 
@@ -106,11 +166,23 @@ export async function POST(req: NextRequest) {
         updatedAt: new Date(),
       })
       .where(eq(resumes.id, row.id));
+
+    // Canonical refresh — runs for both Resume and LinkedIn/Bio TXT
+    // uploads, but its merge logic respects manual edits and weakness
+    // signals, so it never blindly overwrites curated fields.
+    const refresh = await refreshCandidateFromExtraction({
+      candidateId,
+      extraction: extracted,
+    });
+
     return NextResponse.json({
       resumeId: row.id,
       charCount: extracted.charCount,
       sourceKind: extracted.sourceKind,
+      documentType,
+      isCurrent: willBeCurrent,
       hasStructuredProfile: !!extracted.profile,
+      refresh,
     });
   } catch (err) {
     await db
@@ -126,6 +198,32 @@ export async function POST(req: NextRequest) {
       { status: 200 },
     );
   }
+}
+
+function parseDocumentType(v: FormDataEntryValue | null): DocumentType {
+  if (typeof v !== "string") return "resume";
+  if (v === "resume" || v === "linkedin_text" || v === "bio_text") return v;
+  return "resume";
+}
+
+function parseReplaceMode(v: FormDataEntryValue | null): ReplaceMode {
+  if (typeof v !== "string") return "keep_new";
+  if (v === "keep_new" || v === "replace_current") return v;
+  return "keep_new";
+}
+
+function sanitizeTopic(v: FormDataEntryValue | null): string | null {
+  if (typeof v !== "string") return null;
+  const trimmed = v.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, 200);
+}
+
+function parseReceivedAt(v: FormDataEntryValue | null): Date | null {
+  if (typeof v !== "string" || !v.trim()) return null;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return null;
+  return d;
 }
 
 function inferMime(name: string): string {

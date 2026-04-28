@@ -18,6 +18,7 @@ import { ResumeUpload } from "@/components/ResumeUpload";
 import { ResumeCards } from "@/components/ResumeCards";
 import { CollaboratorsForm } from "@/components/CollaboratorsForm";
 import { ImportStatusSelect } from "@/components/ImportStatusSelect";
+import { CandidateFieldsEditor } from "@/components/CandidateFieldsEditor";
 import type { ImportStatusValue } from "@/lib/import/commit";
 
 export const dynamic = "force-dynamic";
@@ -254,10 +255,43 @@ export default async function AccountCandidateDetail({
           </section>
         </div>
 
+        {/* ---- Candidate fields (canonical, recruiter-editable) ---- */}
+        <section className="rounded-lg border bg-white p-4">
+          <h2 className="font-medium">Candidate fields</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Recruiter edits override parser output and are preserved when newer
+            documents are uploaded.
+          </p>
+          <div className="mt-4">
+            <CandidateFieldsEditor
+              candidate={{
+                id: c.id,
+                fullName: c.fullName,
+                firstName: c.firstName,
+                lastName: c.lastName,
+                email: c.email,
+                phone: c.phone,
+                location: c.location,
+                linkedinUrl: c.linkedinUrl,
+                currentTitle: c.currentTitle,
+                yearsExperience: c.yearsExperience,
+                summary: c.summary ?? null,
+                notes: c.notes,
+                profile: (c.profile as typeof c.profile) ?? null,
+              }}
+            />
+          </div>
+        </section>
+
         {/* ---- Resume / profile (full width — internal grid takes advantage) ---- */}
         <section className="rounded-lg border bg-white p-4">
-          <h2 className="font-medium">Resume / profile</h2>
-          <ResumeUpload candidateId={c.id} />
+          <h2 className="font-medium">Documents</h2>
+          <ResumeUpload
+            candidateId={c.id}
+            hasCurrentResume={resumeRows.some(
+              (r) => r.documentType === "resume" && r.isCurrent,
+            )}
+          />
           <ResumeCards
             relevantAnchor={c.currentTitle}
             resumes={resumeRows.map((r) => ({
@@ -273,6 +307,12 @@ export default async function AccountCandidateDetail({
               rawText: r.rawText,
               extractedText: r.extractedText,
               canRerun: !r.storagePath.startsWith("local/"),
+              documentType: r.documentType,
+              isCurrent: r.isCurrent,
+              archivedAt: r.archivedAt ? r.archivedAt.toISOString() : null,
+              receivedAt: r.receivedAt ? r.receivedAt.toISOString() : null,
+              topic: r.topic,
+              fileAvailable: !r.storagePath.startsWith("local/"),
             }))}
           />
         </section>

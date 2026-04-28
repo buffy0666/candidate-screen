@@ -24,6 +24,10 @@ export type ExperienceItem = {
 
 export type LinkedInProfile = {
   name?: string;
+  // Confidence the parser assigns to `name`. "high" means the name was
+  // pulled from a clearly structured header block; "low" means we made a
+  // weak guess and downstream code should leave the canonical name blank.
+  nameConfidence?: "high" | "medium" | "low";
   headline?: string;
   location?: string;
   about?: string;
@@ -164,6 +168,26 @@ const NAV_JUNK = new Set<string>([
   "videos",
   "images",
   "all activity",
+
+  // Recommendation / suggested-people sidebars. These are entire MODULES
+  // that we drop wholesale via SUGGESTED_MODULE_HEADERS below; the entries
+  // here cover stray header lines that survive the module strip.
+  "people you may know",
+  "people also viewed",
+  "people also followed",
+  "you might know",
+  "suggested for you",
+  "suggested",
+  "promoted",
+  "sponsored",
+  "advertisement",
+  "ad ·",
+  "ad ·",
+  "follow these companies",
+  "follow companies",
+  "explore",
+  "view all",
+  "see all",
 
   // LinkedIn product/footer chrome — these phrases never appear in real
   // candidate profile content, so dropping them on sight is safe.
@@ -412,7 +436,10 @@ export function parseLinkedInText(args: {
 
   // header block (name / headline / location)
   const head = pickHeaderFields(headerLines);
-  if (head.name) profile.name = head.name;
+  if (head.name) {
+    profile.name = head.name;
+    profile.nameConfidence = head.nameConfidence;
+  }
   if (head.headline) profile.headline = head.headline;
   if (head.location) profile.location = head.location;
 
@@ -528,7 +555,15 @@ function normaliseAndClean(input: string): string[] {
   //  (a) cluster of FOOTER_MARKERS (≥3 hits in 8 lines), or
   //  (b) trailing language-switcher list (≥4 known languages in 10 lines).
   const cutoff = detectFooterCutoff(initial);
-  const trimmed = cutoff != null ? initial.slice(0, cutoff) : initial;
+  const trimmedFooter = cutoff != null ? initial.slice(0, cutoff) : initial;
+
+  // Step 2.5 — drop entire suggested-people / promoted modules. LinkedIn
+  // dumps "People you may know" and similar sidebars as blocks of name +
+  // headline lines that aren't real candidate content. We strip from each
+  // module header up to the next known section boundary or a hard ceiling
+  // (whichever comes first) so the run-on profile/connections noise can't
+  // pollute name detection or section parsing downstream.
+  const trimmed = stripSuggestedModules(trimmedFooter);
 
   // Step 3 — per-line junk drop + adjacent-duplicate collapse. We deliberately
   // do NOT do global de-duplication: a recurring company line like "ABC
@@ -550,6 +585,65 @@ function normaliseAndClean(input: string): string[] {
     prev = line;
   }
   while (out.length && !out[out.length - 1]) out.pop();
+  return out;
+}
+
+// LinkedIn UI modules that should be dropped wholesale. Header text is
+// matched case-insensitively against a trimmed line.
+const SUGGESTED_MODULE_HEADERS: RegExp[] = [
+  /^people you may know\b/i,
+  /^people also viewed\b/i,
+  /^people also followed\b/i,
+  /^suggested for you\b/i,
+  /^suggested$/i,
+  /^you might know\b/i,
+  /^others (named|viewed)\b/i,
+  /^more profiles for you\b/i,
+  /^promoted\b/i,
+  /^promoted by\b/i,
+  /^sponsored$/i,
+  /^advertisement$/i,
+  /^ad ·\b/i,
+  /^ads you may be interested in\b/i,
+  /^you might like\b/i,
+  /^trending\b/i,
+  /^companies to follow\b/i,
+  /^pages you may like\b/i,
+];
+
+// Lines we treat as the END of a stripped module — the next legitimate
+// section header. We piggyback on the known section list so we never eat
+// real candidate sections, plus a "Contact info" terminator.
+function isModuleTerminator(line: string): boolean {
+  const t = line.trim();
+  if (!t) return false;
+  for (const h of SECTION_HEADERS) {
+    if (h.pattern.test(t)) return true;
+  }
+  if (/^contact info$/i.test(t)) return true;
+  return false;
+}
+
+const SUGGESTED_MODULE_MAX_LINES = 50;
+
+function stripSuggestedModules(lines: string[]): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line && SUGGESTED_MODULE_HEADERS.some((re) => re.test(line))) {
+      const ceiling = Math.min(i + SUGGESTED_MODULE_MAX_LINES, lines.length);
+      let j = i + 1;
+      while (j < ceiling) {
+        if (isModuleTerminator(lines[j])) break;
+        j++;
+      }
+      i = j;
+      continue;
+    }
+    out.push(line);
+    i++;
+  }
   return out;
 }
 
@@ -629,6 +723,7 @@ function splitSections(lines: string[]): {
 
 function pickHeaderFields(lines: string[]): {
   name?: string;
+  nameConfidence?: "high" | "medium" | "low";
   headline?: string;
   location?: string;
 } {
@@ -637,33 +732,104 @@ function pickHeaderFields(lines: string[]): {
     .filter(Boolean)
     .slice(0, 30);
   let name: string | undefined;
+  let nameConfidence: "high" | "medium" | "low" | undefined;
   let headline: string | undefined;
   let location: string | undefined;
 
+  // High-confidence pass: the very first plausible name in the header
+  // block — this is the LinkedIn page title slot. Section-label hits
+  // (Top Skills / Experience / About / etc.) are rejected entirely.
   for (let i = 0; i < candidates.length; i++) {
     const ln = candidates[i];
-    if (!name && looksLikeName(ln)) {
-      name = ln;
-      const next1 = candidates[i + 1];
-      const next2 = candidates[i + 2];
-      const next3 = candidates[i + 3];
-      if (next1 && !looksLikeLocation(next1) && !looksLikeName(next1)) {
-        headline = next1;
-      }
-      for (const c of [next1, next2, next3]) {
-        if (c && looksLikeLocation(c)) {
-          location = c;
-          break;
-        }
-      }
-      break;
+    if (isProfileSectionLabel(ln)) continue;
+    if (!looksLikeName(ln)) continue;
+    name = ln;
+    nameConfidence = i <= 2 ? "high" : "medium";
+    const next1 = candidates[i + 1];
+    const next2 = candidates[i + 2];
+    const next3 = candidates[i + 3];
+    if (
+      next1 &&
+      !looksLikeLocation(next1) &&
+      !looksLikeName(next1) &&
+      !isProfileSectionLabel(next1)
+    ) {
+      headline = next1;
     }
+    for (const c of [next1, next2, next3]) {
+      if (c && looksLikeLocation(c)) {
+        location = c;
+        break;
+      }
+    }
+    break;
   }
   if (!location) {
     const found = candidates.find(looksLikeLocation);
     if (found) location = found;
   }
-  return { name, headline, location };
+  return { name, nameConfidence, headline, location };
+}
+
+// Lines that match a known profile section label. We reject these as name
+// candidates outright — getting "Top Skills" or "Experience" into the name
+// field has been a recurring bug.
+const PROFILE_SECTION_LABEL_RE = new RegExp(
+  "^(?:" +
+    [
+      "top skills",
+      "skills",
+      "experience",
+      "work experience",
+      "professional experience",
+      "education",
+      "certifications",
+      "licenses\\s*&\\s*certifications",
+      "licenses and certifications",
+      "licenses",
+      "credentials",
+      "accreditations",
+      "about",
+      "summary",
+      "objective",
+      "profile",
+      "contact",
+      "contact info",
+      "contact information",
+      "recommendations",
+      "people you may know",
+      "people also viewed",
+      "people also followed",
+      "interests",
+      "projects",
+      "courses",
+      "honors",
+      "honors\\s*&\\s*awards",
+      "awards",
+      "publications",
+      "volunteering",
+      "volunteer experience",
+      "languages",
+      "featured",
+      "activity",
+      "posts",
+      "comments",
+      "newsletters",
+      "documents",
+      "open to",
+      "open to work",
+      "see contact info",
+      "show all",
+      "show more",
+      "show less",
+    ].join("|") +
+    ")$",
+  "i",
+);
+
+function isProfileSectionLabel(s: string): boolean {
+  if (!s) return false;
+  return PROFILE_SECTION_LABEL_RE.test(s.trim());
 }
 
 function stripHeaderSuffixes(s: string): string {
@@ -675,12 +841,61 @@ function stripHeaderSuffixes(s: string): string {
 
 function looksLikeName(s: string): boolean {
   if (!s) return false;
-  if (s.length > 80) return false;
+  if (s.length < 3 || s.length > 80) return false;
   if (/[@\d]/.test(s)) return false;
+  // ALL CAPS strings are typically section headers ("EXPERIENCE", "TOP SKILLS")
+  // rather than names (real names like "JANE DOE" still occur but are rare
+  // enough that rejecting them here is the right tradeoff to stop section
+  // headers leaking through). Allow it when it's clearly two words and short.
+  const upperRatio =
+    s.replace(/[^A-Za-z]/g, "").length === 0
+      ? 0
+      : (s.match(/[A-Z]/g)?.length ?? 0) /
+        s.replace(/[^A-Za-z]/g, "").length;
+  if (upperRatio > 0.85 && s.length > 14) return false;
+  if (isProfileSectionLabel(s)) return false;
   const words = s.split(/\s+/);
   if (words.length < 2 || words.length > 5) return false;
+  // Reject if any word is a known section-label token on its own.
+  const SECTION_TOKENS = new Set([
+    "top",
+    "skills",
+    "experience",
+    "education",
+    "certifications",
+    "licenses",
+    "about",
+    "summary",
+    "contact",
+    "recommendations",
+    "interests",
+    "projects",
+    "courses",
+    "honors",
+    "publications",
+    "volunteering",
+    "languages",
+    "featured",
+    "activity",
+    "posts",
+    "comments",
+    "open",
+    "people",
+    "promoted",
+    "sponsored",
+    "advertisement",
+    "suggested",
+    "trending",
+  ]);
+  let sectionTokenHits = 0;
+  for (const w of words) {
+    if (SECTION_TOKENS.has(w.toLowerCase())) sectionTokenHits++;
+  }
+  // "John Smith" → 0; "Top Skills" → 2 (rejected).
+  if (sectionTokenHits >= Math.ceil(words.length / 2)) return false;
   const capWords = words.filter((w) => /^[A-Z][\p{L}'’.\-]+/u.test(w));
-  return capWords.length >= Math.max(2, words.length - 1);
+  if (capWords.length < Math.max(2, words.length - 1)) return false;
+  return true;
 }
 
 function looksLikeLocation(s: string): boolean {
